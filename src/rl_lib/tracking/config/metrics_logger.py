@@ -30,3 +30,12 @@ class TrackingSettings(StrictModel):
         description="Metric detail: 0 none, 1 core training losses only, 2 everything.",
     )
     callbacks: list[CallbackSettings] = Field(default_factory=list)
+    async_metrics: bool = Field(
+        default=True,
+        description="Write scalar metrics on bounded background writer threads.",
+    )
+    metrics_queue_maxsize: int = Field(
+        default=1024,
+        gt=0,
+        description="Maximum number of waiting metric records per tracking sink.",
+    )

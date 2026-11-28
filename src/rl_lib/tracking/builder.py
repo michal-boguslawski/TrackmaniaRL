@@ -14,8 +14,12 @@ from rl_lib.tracking.composite_logger import CompositeMetricsLogger
 from rl_lib.tracking.config.callbacks import CallbackSettings
 from rl_lib.tracking.config.metrics_logger import TrackingSettings
 from rl_lib.tracking.sinks.base import MetricsSink
+from rl_lib.tracking.sinks.async_metrics import (
+    AsyncMetricsSink,
+    forward_metric_writer,
+)
 from rl_lib.tracking.sinks.local_sink import LocalMetricsSink
-from rl_lib.tracking.sinks.mlflow_sink import MLflowMetricsSink
+from rl_lib.tracking.sinks.mlflow_sink import MLflowMetricsSink, mlflow_run_writer
 from rl_lib.tracking.utils import run_status_for_exception
 
 
@@ -54,13 +58,19 @@ def _build_mlflow_metrics_sink(
     run_paths: RunPaths,
     *args: object,
     **kwargs: object,
-) -> MLflowMetricsSink:
+) -> AsyncMetricsSink:
     """Create the MLflow sink for this run."""
-    return MLflowMetricsSink(
+    sink = MLflowMetricsSink(
         experiment_name=run_paths.experiment,
         run_name=run_paths.session_id,
         tags={"algorithm": run_paths.algorithm} if run_paths.algorithm else None,
         log_system_metrics=tracking_settings.log_system_metrics,
+    )
+    return AsyncMetricsSink(
+        sink,
+        writer=mlflow_run_writer(sink.run_id),
+        maxsize=tracking_settings.metrics_queue_maxsize,
+        sync=not tracking_settings.async_metrics,
     )
 
 
@@ -69,9 +79,15 @@ def _build_console_metrics_sink(
     run_paths: RunPaths,
     *args: object,
     **kwargs: object,
-) -> LocalMetricsSink:
+) -> AsyncMetricsSink:
     """Create the local console and artifact sink for this run."""
-    return LocalMetricsSink(run_paths=run_paths)
+    sink = LocalMetricsSink(run_paths=run_paths)
+    return AsyncMetricsSink(
+        sink,
+        writer=forward_metric_writer(sink),
+        maxsize=tracking_settings.metrics_queue_maxsize,
+        sync=not tracking_settings.async_metrics,
+    )
 
 
 def build_metrics_logger(

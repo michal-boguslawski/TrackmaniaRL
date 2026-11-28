@@ -13,10 +13,46 @@ from typing import Self
 import mlflow
 import mlflow.pytorch
 import torch
+from mlflow.entities import Metric
+from mlflow.tracking import MlflowClient
 
 from rl_lib.tracking.artifacts import normalize_artifact_path
+from rl_lib.tracking.sinks.async_metrics import MetricWriter
 from rl_lib.tracking.sinks.base import MetricsSink
 from rl_lib.tracking.utils import run_status_for_exception
+
+
+def mlflow_run_writer(run_id: str) -> MetricWriter:
+    """Build a metric writer bound to an explicit MLflow run ID.
+
+    The returned function uses ``MlflowClient.log_batch`` instead of the
+    fluent API, whose active-run context is thread-local.
+
+    Args:
+        run_id: MLflow run ID captured on the training thread.
+
+    Returns:
+        Worker-compatible metric writer.
+    """
+    client = MlflowClient()
+
+    def write_metrics(
+        metrics: dict[str, float], step: int | None, timestamp_ms: int
+    ) -> None:
+        if not metrics:
+            return
+        batch = [
+            Metric(
+                key=key,
+                value=value,
+                timestamp=timestamp_ms,
+                step=0 if step is None else step,
+            )
+            for key, value in metrics.items()
+        ]
+        client.log_batch(run_id, batch)
+
+    return write_metrics
 
 
 class MLflowMetricsSink(MetricsSink):
@@ -58,6 +94,11 @@ class MLflowMetricsSink(MetricsSink):
             run_name=run_name, tags=tags, log_system_metrics=log_system_metrics
         )
         self._closed = False
+
+    @property
+    def run_id(self) -> str:
+        """Return the ID of the MLflow run owned by this sink."""
+        return self._run.info.run_id
 
     def _ensure_open(self) -> None:
         """Reject logging calls after this sink has ended its run."""

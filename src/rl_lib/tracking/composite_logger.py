@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from logging import getLogger
 from types import TracebackType
+from typing import Self
 
 from rl_lib.tracking.sinks.base import MetricsSink
 from rl_lib.tracking.utils import run_status_for_exception
@@ -83,7 +84,7 @@ class CompositeMetricsLogger(_SinkBroadcastMixin, MetricsSink):
             for sink in self._sinks:
                 stack.callback(sink.close, status=status)
 
-    def __enter__(self) -> "CompositeMetricsLogger":
+    def __enter__(self) -> Self:
         """Return this open logger for use as a context manager."""
         if self._closed:
             raise RuntimeError("Cannot re-enter a closed metrics logger.")
