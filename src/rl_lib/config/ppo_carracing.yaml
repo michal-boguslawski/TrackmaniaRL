@@ -151,8 +151,13 @@ trainer:
 tracking:
   console: true
   mlflow: true
-  async_metrics: true
-  metrics_queue_maxsize: 1024
+  async_io:
+    metrics:
+      enabled: true
+      maxsize: 1024
+    artifacts:
+      enabled: true
+      maxsize: 16
   experiment_name: CarRacing-v3
   log_system_metrics: true
   # Metric detail: 0 logs nothing, 1 logs only the core training losses,

@@ -13,11 +13,12 @@ from rl_lib.tracking.callbacks.registry import CALLBACK_REGISTRY
 from rl_lib.tracking.composite_logger import CompositeMetricsLogger
 from rl_lib.tracking.config.callbacks import CallbackSettings
 from rl_lib.tracking.config.metrics_logger import TrackingSettings
-from rl_lib.tracking.sinks.base import MetricsSink
+from rl_lib.tracking.sinks.async_artifacts import AsyncArtifactsSink
 from rl_lib.tracking.sinks.async_metrics import (
     AsyncMetricsSink,
     forward_metric_writer,
 )
+from rl_lib.tracking.sinks.base import MetricsSink
 from rl_lib.tracking.sinks.local_sink import LocalMetricsSink
 from rl_lib.tracking.sinks.mlflow_sink import MLflowMetricsSink, mlflow_run_writer
 from rl_lib.tracking.utils import run_status_for_exception
@@ -58,7 +59,7 @@ def _build_mlflow_metrics_sink(
     run_paths: RunPaths,
     *args: object,
     **kwargs: object,
-) -> AsyncMetricsSink:
+) -> MetricsSink:
     """Create the MLflow sink for this run."""
     sink = MLflowMetricsSink(
         experiment_name=run_paths.experiment,
@@ -66,12 +67,13 @@ def _build_mlflow_metrics_sink(
         tags={"algorithm": run_paths.algorithm} if run_paths.algorithm else None,
         log_system_metrics=tracking_settings.log_system_metrics,
     )
-    return AsyncMetricsSink(
+    metrics_sink = AsyncMetricsSink(
         sink,
         writer=mlflow_run_writer(sink.run_id),
-        maxsize=tracking_settings.metrics_queue_maxsize,
-        sync=not tracking_settings.async_metrics,
+        maxsize=tracking_settings.async_io.metrics.maxsize,
+        sync=not tracking_settings.async_io.metrics.enabled,
     )
+    return _wrap_artifacts_sink(metrics_sink, tracking_settings)
 
 
 def _build_console_metrics_sink(
@@ -79,14 +81,28 @@ def _build_console_metrics_sink(
     run_paths: RunPaths,
     *args: object,
     **kwargs: object,
-) -> AsyncMetricsSink:
+) -> MetricsSink:
     """Create the local console and artifact sink for this run."""
     sink = LocalMetricsSink(run_paths=run_paths)
-    return AsyncMetricsSink(
+    metrics_sink = AsyncMetricsSink(
         sink,
         writer=forward_metric_writer(sink),
-        maxsize=tracking_settings.metrics_queue_maxsize,
-        sync=not tracking_settings.async_metrics,
+        maxsize=tracking_settings.async_io.metrics.maxsize,
+        sync=not tracking_settings.async_io.metrics.enabled,
+    )
+    return _wrap_artifacts_sink(metrics_sink, tracking_settings)
+
+
+def _wrap_artifacts_sink(
+    sink: MetricsSink, tracking_settings: TrackingSettings
+) -> MetricsSink:
+    """Add the independent artifact queue when it is enabled."""
+    artifact_settings = tracking_settings.async_io.artifacts
+    if not artifact_settings.enabled:
+        return sink
+    return AsyncArtifactsSink(
+        sink,
+        maxsize=artifact_settings.maxsize,
     )
 
 

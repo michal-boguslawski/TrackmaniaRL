@@ -12,5 +12,7 @@ class MetricsCallbackSettings(StrictModel):
         description="Callback registry name.",
     )
     granularity: Literal[
-        CallbackEvent.TRAIN_END, CallbackEvent.EPOCH_END, CallbackEvent.MINIBATCH_END
+        CallbackEvent.TRAIN_END,
+        CallbackEvent.EPOCH_END,
+        CallbackEvent.MINIBATCH_END,
     ] = CallbackEvent.TRAIN_END

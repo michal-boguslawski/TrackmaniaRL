@@ -8,7 +8,7 @@ from rl_lib.config_base import StrictModel
 
 
 class EpisodeStatisticsCallbackSettings(StrictModel):
-    """Configure buffering and aggregation for completed-episode statistics."""
+    """Configure emission timing and aggregation for completed episodes."""
 
     name: Literal["episode_statistics"] = Field(
         default="episode_statistics",
@@ -17,8 +17,8 @@ class EpisodeStatisticsCallbackSettings(StrictModel):
     mode: Literal["step", "mean"] = Field(
         default="mean",
         description=(
-            "Log each buffered step summary separately, or log episode-weighted "
-            "means for the buffer."
+            "Log each completed-step summary immediately, or log episode-weighted "
+            "means for a buffer."
         ),
     )
     stats_key: str = Field(
@@ -29,7 +29,7 @@ class EpisodeStatisticsCallbackSettings(StrictModel):
     buffer_length: PositiveInt = Field(
         default=100,
         description=(
-            "Number of environment-step summaries to buffer before automatic "
-            "logging. Partial buffers can be explicitly flushed."
+            "Mean-mode summaries buffered before automatic logging. Partial "
+            "mean buffers can be explicitly flushed; step mode is immediate."
         ),
     )

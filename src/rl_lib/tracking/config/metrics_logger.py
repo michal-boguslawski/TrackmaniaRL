@@ -1,8 +1,11 @@
+"""Configuration schema for tracking backends and metric verbosity."""
+
 from typing import Literal
 
 from pydantic import Field
 
 from rl_lib.config_base import StrictModel
+from rl_lib.tracking.config.async_io import AsyncIOSettings
 from rl_lib.tracking.config.callbacks import CallbackSettings
 
 
@@ -18,6 +21,7 @@ class TrackingSettings(StrictModel):
             ``verbosity`` 2, since system metrics are diagnostics.
         verbosity: Metric detail level: 0 logs no metrics, 1 logs only the
             core training losses, 2 logs every metric.
+        async_io: Queue settings for asynchronous tracking writes.
     """
 
     console: bool = True
@@ -30,12 +34,7 @@ class TrackingSettings(StrictModel):
         description="Metric detail: 0 none, 1 core training losses only, 2 everything.",
     )
     callbacks: list[CallbackSettings] = Field(default_factory=list)
-    async_metrics: bool = Field(
-        default=True,
-        description="Write scalar metrics on bounded background writer threads.",
-    )
-    metrics_queue_maxsize: int = Field(
-        default=1024,
-        gt=0,
-        description="Maximum number of waiting metric records per tracking sink.",
+    async_io: AsyncIOSettings = Field(
+        default_factory=AsyncIOSettings,
+        description="Queue settings for asynchronous tracking writes.",
     )

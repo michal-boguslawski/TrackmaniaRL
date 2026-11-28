@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from logging import getLogger
-from queue import Empty, Full, Queue
-from threading import Lock, RLock, Thread
-from time import monotonic, time_ns
+from threading import Lock
+from time import time_ns
 from typing import Any
 
+from rl_lib.tracking.sinks.async_worker import AsyncWorkQueue
 from rl_lib.tracking.sinks.base import MetricsSink
 
-logger = getLogger(__name__)
 _HEALTH_LOG_INTERVAL_SECONDS = 60.0
+logger = getLogger(__name__)
 
 MetricWriter = Callable[[dict[str, float], int | None, int], None]
 
@@ -25,9 +25,6 @@ class _MetricRecord:
     values: tuple[tuple[str, float], ...]
     step: int | None
     timestamp_ms: int
-
-
-_STOP = object()
 
 
 class AsyncMetricsSink(MetricsSink):
@@ -62,67 +59,53 @@ class AsyncMetricsSink(MetricsSink):
         Raises:
             ValueError: If ``maxsize`` is not positive.
         """
-        if maxsize <= 0:
-            raise ValueError("maxsize must be positive")
-
         self.inner = inner
         self._writer = writer
         self.sync = sync
-        self._queue: Queue[_MetricRecord | object] = Queue(maxsize=maxsize)
-        self._state_lock = RLock()
-        self._close_lock = Lock()
-        self._closed = False
-        self._enqueued = 0
-        self._written = 0
-        self._dropped = 0
-        self._failures = 0
-        self._queued_count = 0
-        self._max_queue_depth = 0
-        self._thread: Thread | None = None
-
-        if not sync:
-            self._thread = Thread(
-                target=self._run,
-                name=f"{type(inner).__name__}-metrics-writer",
-                daemon=True,
-            )
-            self._thread.start()
+        self._forward_lock = Lock()
+        self._work_queue: AsyncWorkQueue[_MetricRecord] = AsyncWorkQueue(
+            self._write,
+            maxsize=maxsize,
+            sync=sync,
+            health_label="async metric sink",
+            sink_name=type(inner).__name__,
+            health_interval=lambda: _HEALTH_LOG_INTERVAL_SECONDS,
+            health_logger=logger,
+            full_policy="drop",
+            failure_message=lambda record: (
+                f"Async metric write failed at step {record.step}"
+            ),
+        )
 
     @property
     def enqueued(self) -> int:
         """Return the number of metric records accepted for writing."""
-        with self._state_lock:
-            return self._enqueued
+        return self._work_queue.enqueued
 
     @property
     def dropped(self) -> int:
         """Return the number of records rejected because the queue was full."""
-        with self._state_lock:
-            return self._dropped
+        return self._work_queue.dropped
 
     @property
     def written(self) -> int:
         """Return the number of metric records successfully written."""
-        with self._state_lock:
-            return self._written
+        return self._work_queue.written
 
     @property
     def failures(self) -> int:
         """Return the number of metric writes that failed."""
-        with self._state_lock:
-            return self._failures
+        return self._work_queue.failures
 
     @property
     def max_queue_depth(self) -> int:
         """Return the largest observed number of waiting metric records."""
-        with self._state_lock:
-            return self._max_queue_depth
+        return self._work_queue.max_queue_depth
 
     @property
     def queue_depth(self) -> int:
         """Return the number of metric records waiting for the worker."""
-        with self._state_lock:
-            return self._queued_count
+        return self._work_queue.queue_depth
 
     def log_metrics(
         self, metrics: dict[str, float], step: int | None = None
@@ -140,125 +123,20 @@ class AsyncMetricsSink(MetricsSink):
             RuntimeError: If the sink has been closed.
         """
         if not metrics:
-            with self._state_lock:
-                self._ensure_open()
+            self._work_queue.ensure_open()
             return
 
-        record = _MetricRecord(
-            values=tuple(metrics.items()),
-            step=step,
-            timestamp_ms=time_ns() // 1_000_000,
-        )
-
-        if self.sync:
-            with self._state_lock:
-                self._ensure_open()
-                self._enqueued += 1
-                try:
-                    self._write(record)
-                except BaseException:
-                    self._failures += 1
-                    raise
-                else:
-                    self._written += 1
-            return
-
-        should_warn = False
-        with self._state_lock:
-            self._ensure_open()
-            try:
-                self._queue.put_nowait(record)
-            except Full:
-                self._dropped += 1
-                should_warn = self._dropped == 1 or (
-                    self._dropped & (self._dropped - 1)
-                ) == 0
-            else:
-                self._enqueued += 1
-                self._queued_count += 1
-                self._max_queue_depth = max(
-                    self._max_queue_depth, self._queued_count
-                )
-
-        if should_warn:
-            logger.warning(
-                "Async metric queue is full; dropped newest record "
-                "(total_dropped=%d)",
-                self.dropped,
+        self._work_queue.submit(
+            _MetricRecord(
+                values=tuple(metrics.items()),
+                step=step,
+                timestamp_ms=time_ns() // 1_000_000,
             )
-
-    def _ensure_open(self) -> None:
-        """Reject operations after shutdown begins."""
-        if self._closed:
-            raise RuntimeError("Cannot log through a closed async metrics sink.")
+        )
 
     def _write(self, record: _MetricRecord) -> None:
         """Pass an isolated dictionary copy to the configured writer."""
         self._writer(dict(record.values), record.step, record.timestamp_ms)
-
-    def _run(self) -> None:
-        """Consume metric records in FIFO order until the stop marker arrives."""
-        next_health_log = monotonic() + _HEALTH_LOG_INTERVAL_SECONDS
-        while True:
-            try:
-                item = self._queue.get(
-                    timeout=max(0.0, next_health_log - monotonic())
-                )
-            except Empty:
-                self._log_health()
-                next_health_log = monotonic() + _HEALTH_LOG_INTERVAL_SECONDS
-                continue
-
-            try:
-                if item is _STOP:
-                    return
-                if not isinstance(item, _MetricRecord):
-                    raise TypeError(f"Unexpected async metric queue item: {item!r}")
-
-                with self._state_lock:
-                    self._queued_count -= 1
-
-                try:
-                    self._write(item)
-                except BaseException:
-                    with self._state_lock:
-                        self._failures += 1
-                    logger.exception(
-                        "Async metric write failed at step %s; "
-                        "the writer will continue",
-                        item.step,
-                    )
-                else:
-                    with self._state_lock:
-                        self._written += 1
-
-                if monotonic() >= next_health_log:
-                    self._log_health()
-                    next_health_log = monotonic() + _HEALTH_LOG_INTERVAL_SECONDS
-            finally:
-                self._queue.task_done()
-
-    def _log_health(self) -> None:
-        """Log a snapshot of the sink's queue and write counters."""
-        with self._state_lock:
-            written = self._written
-            enqueued = self._enqueued
-            queue_depth = self._queued_count
-            dropped = self._dropped
-            failures = self._failures
-            worker_alive = self._thread is not None and self._thread.is_alive()
-
-        logger.info(
-            "Async metric sink health: sink=%s written=%d enqueued=%d "
-            "queue_depth=%d dropped=%d failures=%d worker_alive=%s",
-            type(self.inner).__name__,
-            written,
-            enqueued,
-            queue_depth,
-            dropped,
-            failures,
-            worker_alive,
-        )
 
     def log_parameters(self, parameters: dict[str, Any]) -> None:
         """Forward parameter logging synchronously."""
@@ -313,8 +191,8 @@ class AsyncMetricsSink(MetricsSink):
 
     def _forward(self, method: str, *args: Any, **kwargs: Any) -> None:
         """Forward a non-metric operation to the wrapped sink."""
-        with self._state_lock:
-            self._ensure_open()
+        with self._forward_lock:
+            self._work_queue.ensure_open()
             getattr(self.inner, method)(*args, **kwargs)
 
     def close(self, status: str = "FINISHED") -> None:
@@ -327,18 +205,9 @@ class AsyncMetricsSink(MetricsSink):
         Args:
             status: Final run status passed to the wrapped sink.
         """
-        with self._close_lock:
-            with self._state_lock:
-                if self._closed:
-                    return
-                self._closed = True
-
-            if self._thread is not None:
-                self._queue.put(_STOP)
-                self._thread.join()
-
-            self._log_health()
-            self.inner.close(status=status)
+        if self._work_queue.close():
+            with self._forward_lock:
+                self.inner.close(status=status)
 
 
 def forward_metric_writer(inner: MetricsSink) -> MetricWriter:

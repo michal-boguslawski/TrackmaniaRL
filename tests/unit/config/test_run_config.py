@@ -41,8 +41,10 @@ def test_sample_yaml_loads_full_current_run_defaults():
         wrapper.name != "off_track_penalty" for wrapper in config.environment.wrappers
     )
     assert config.tracking.verbosity == 2
-    assert config.tracking.async_metrics is True
-    assert config.tracking.metrics_queue_maxsize == 1024
+    assert config.tracking.async_io.metrics.enabled is True
+    assert config.tracking.async_io.metrics.maxsize == 1024
+    assert config.tracking.async_io.artifacts.enabled is True
+    assert config.tracking.async_io.artifacts.maxsize == 16
 
 
 def test_performance_backend_defaults_and_validation():

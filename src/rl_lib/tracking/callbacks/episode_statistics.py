@@ -18,16 +18,15 @@ from rl_lib.tracking.sinks.base import MetricsSink
 class EpisodeStatisticLoggerCallback(Callback):
     """Log completed-episode returns and lengths from vector-environment info.
 
-    The buffer contains one summary for each environment step that completed at
-    least one episode. ``step`` mode writes those summaries separately, while
-    ``mean`` mode writes episode-weighted means for the whole buffer. A full
-    buffer is flushed automatically when it reaches the configured length.
-    Calling ``flush`` explicitly also drains a partial buffer.
+    ``step`` mode writes a summary immediately for each environment step that
+    completed at least one episode. ``mean`` mode buffers summaries and writes
+    episode-weighted means when the buffer reaches its configured length.
+    Calling ``flush`` explicitly also drains a partial mean buffer.
 
     Attributes:
         cfg: Settings for the statistics key, aggregation mode, and buffer size.
         _logger: Metrics sink receiving episode metrics.
-        _buffer: Ordered ``(metrics, step)`` summaries awaiting a flush.
+        _buffer: Ordered mean-mode ``(metrics, step)`` summaries awaiting a flush.
     """
 
     def __init__(
@@ -65,7 +64,7 @@ class EpisodeStatisticLoggerCallback(Callback):
             self._handle_env_step(step, info)
 
     def _handle_env_step(self, step: int | None, info: dict[str, Any]) -> None:
-        """Extract, buffer, and flush episode metrics for one environment step."""
+        """Extract and emit or buffer episode metrics for one environment step."""
         if step is None or not isinstance(info, Mapping):
             return
 
@@ -75,11 +74,17 @@ class EpisodeStatisticLoggerCallback(Callback):
 
         rewards, lengths = batch
         episode_count = int(rewards.size)
+        if episode_count == 0:
+            return
         metrics = {
             "train/episode/reward_mean": float(rewards.mean()),
             "train/episode/length_mean": float(lengths.mean()),
             "train/episode/n": float(episode_count),
         }
+        if self.cfg.mode == "step":
+            self._logger.log_metrics(metrics, step=int(step))
+            return
+
         self._buffer.append((metrics, int(step)))
         if len(self._buffer) >= self.cfg.buffer_length:
             self.flush()
@@ -115,20 +120,19 @@ class EpisodeStatisticLoggerCallback(Callback):
             episode_count = sum(
                 int(metrics[episodes_number_key]) for metrics, _ in self._buffer
             )
-            metrics = {}
-            for metric in set(self._buffer.keys()):
-                metrics[metric] = (
-                    sum(
-                        entry[metric]
-                        * (
-                            entry[episodes_number_key]
-                            if metric != episodes_number_key
-                            else 1
-                        )
-                        for entry in self._buffer
+            metric_names = self._buffer[0][0].keys()
+            metrics = {
+                metric: (
+                    float(episode_count)
+                    if metric == episodes_number_key
+                    else sum(
+                        entry[metric] * entry[episodes_number_key]
+                        for entry, _ in self._buffer
                     )
                     / episode_count
                 )
+                for metric in metric_names
+            }
 
             if metrics:
                 self._logger.log_metrics(

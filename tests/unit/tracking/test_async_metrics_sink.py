@@ -1,12 +1,14 @@
 """Tests for asynchronous scalar metric writes."""
 
 import logging
+from types import SimpleNamespace
 from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
 
 from rl_lib.tracking.builder import build_metrics_logger
+from rl_lib.tracking.sinks.async_artifacts import AsyncArtifactsSink
 from rl_lib.tracking.sinks.async_metrics import AsyncMetricsSink
 from rl_lib.tracking.sinks.mlflow_sink import mlflow_run_writer
 
@@ -213,8 +215,10 @@ def test_builder_wraps_mlflow_and_local_sinks(monkeypatch, tmp_path):
     settings = Mock(
         mlflow=True,
         console=True,
-        async_metrics=True,
-        metrics_queue_maxsize=7,
+        async_io=SimpleNamespace(
+            metrics=SimpleNamespace(enabled=True, maxsize=7),
+            artifacts=SimpleNamespace(enabled=True, maxsize=8),
+        ),
         log_system_metrics=False,
     )
     run_paths = Mock(
@@ -227,8 +231,11 @@ def test_builder_wraps_mlflow_and_local_sinks(monkeypatch, tmp_path):
     logger = build_metrics_logger(settings, run_paths)
     try:
         assert len(logger._sinks) == 2
-        assert all(isinstance(sink, AsyncMetricsSink) for sink in logger._sinks)
-        assert all(not sink.sync for sink in logger._sinks)
+        assert all(isinstance(sink, AsyncArtifactsSink) for sink in logger._sinks)
+        assert all(
+            isinstance(sink.inner, AsyncMetricsSink) and not sink.inner.sync
+            for sink in logger._sinks
+        )
     finally:
         logger.close()
 

@@ -6,8 +6,10 @@ mapping (FINISHED/KILLED/FAILED).
 """
 
 import socket
+import tempfile
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Self
 
 import mlflow
@@ -93,12 +95,14 @@ class MLflowMetricsSink(MetricsSink):
         self._run = mlflow.start_run(
             run_name=run_name, tags=tags, log_system_metrics=log_system_metrics
         )
+        self._run_id = self._run.info.run_id
+        self._client = MlflowClient()
         self._closed = False
 
     @property
     def run_id(self) -> str:
         """Return the ID of the MLflow run owned by this sink."""
-        return self._run.info.run_id
+        return self._run_id
 
     def _ensure_open(self) -> None:
         """Reject logging calls after this sink has ended its run."""
@@ -158,12 +162,23 @@ class MLflowMetricsSink(MetricsSink):
     ) -> None:
         """Log state dict as MLflow artifact."""
         self._ensure_open()
-        mlflow.pytorch.log_state_dict(state_dict, artifact_path=artifact_path)
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            local_path = Path(temporary_directory) / "state_dict.pth"
+            torch.save(state_dict, local_path)
+            self._client.log_artifact(
+                self.run_id,
+                str(local_path),
+                artifact_path=normalize_artifact_path(artifact_path),
+            )
 
     def log_artifact(self, local_path: str, artifact_path: str | None = None) -> None:
         """Log local file (e.g., video) as MLflow artifact."""
         self._ensure_open()
-        mlflow.log_artifact(local_path, artifact_path=artifact_path)
+        self._client.log_artifact(
+            self.run_id,
+            local_path,
+            artifact_path=normalize_artifact_path(artifact_path),
+        )
 
     def log_evaluation(
         self,
@@ -172,7 +187,11 @@ class MLflowMetricsSink(MetricsSink):
     ) -> None:
         """Log evaluation results as a JSON artifact."""
         self._ensure_open()
-        mlflow.log_dict(results, artifact_path)
+        self._client.log_dict(
+            self.run_id,
+            results,
+            normalize_artifact_path(artifact_path),
+        )
 
     def close(self, status: str = "FINISHED") -> None:
         """End the owned MLflow run once with the given status.
