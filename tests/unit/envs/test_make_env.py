@@ -16,8 +16,11 @@ def test_make_env_uses_same_step_autoreset(monkeypatch):
         return object()
 
     monkeypatch.setattr(make_env_module, "make_vec", fake_make_vec)
+    monkeypatch.setattr(make_env_module, "NumpyToTorch", lambda env, device: env)
 
-    make_env_module.make_env(EnvironmentSettings(id="test-env", num_envs=2, normalize_rewards=False))
+    make_env_module.make_env(
+        EnvironmentSettings(id="test-env", num_envs=2, normalize_rewards=False)
+    )
 
     assert captured_kwargs["vector_kwargs"]["autoreset_mode"] is AutoresetMode.SAME_STEP
 
@@ -33,6 +36,7 @@ def test_make_env_uses_configured_reward_normalization(monkeypatch):
 
     monkeypatch.setattr(make_env_module, "make_vec", lambda env_id, **kwargs: sentinel)
     monkeypatch.setattr(make_env_module, "NormalizeReward", fake_normalize)
+    monkeypatch.setattr(make_env_module, "NumpyToTorch", lambda env, device: env)
 
     config = EnvironmentSettings(
         id="test-env",

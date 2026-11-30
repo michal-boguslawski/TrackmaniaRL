@@ -198,6 +198,9 @@ def test_mlflow_artifact_methods_use_explicit_run_id_and_normalized_paths(
         def log_dict(self, run_id, dictionary, artifact_file):
             calls.append(("dict", run_id, artifact_file, dictionary))
 
+        def log_table(self, run_id, data, artifact_file):
+            calls.append(("table", run_id, data, artifact_file))
+
     sink = object.__new__(MLflowMetricsSink)
     sink._run_id = "captured-run"
     sink._closed = False
@@ -216,8 +219,8 @@ def test_mlflow_artifact_methods_use_explicit_run_id_and_normalized_paths(
     T.testing.assert_close(calls[0][3]["weight"], T.tensor([3.0]))
     assert calls[1][:3] == ("file", "captured-run", "videos/step_004")
     assert calls[2] == (
-        "dict",
+        "table",
         "captured-run",
-        "evaluation/final.json",
         {"return": 2.0},
+        "evaluation/final.json",
     )

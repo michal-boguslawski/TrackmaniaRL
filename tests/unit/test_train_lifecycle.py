@@ -67,6 +67,7 @@ def _config(tmp_path):
         ),
         tracking=SimpleNamespace(
             verbosity="ALL",
+            run_name="test-run",
             experiment_name="test",
             callbacks=[],
         ),

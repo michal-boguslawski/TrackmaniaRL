@@ -39,11 +39,11 @@ Some of these are not import-only changes. Tests written around the removed mono
 
 ## Phase 2 — Update test doubles to current interfaces
 
-- [ ] **`test_model_checkpoint_callback.py`:** `_RecordingLogger` is abstract because it lacks `log_artifact`, `log_config`, `log_evaluation`, and `log_parameters`. Implement minimal stubs and keep assertions focused on checkpoint behavior.
-- [ ] **`test_async_artifacts_sink.py`:** add `log_table` to the fake MLflow client because `MLflowMetricsSink.log_evaluation` now calls it.
-- [ ] **`test_make_env.py`:** `make_env` always applies `NumpyToTorch`, which requires a Gymnasium `VectorEnv`; the tests currently return plain `object()` sentinels. Patch the conversion wrapper or provide an appropriate fake vector environment.
-- [ ] **`test_train_lifecycle.py`:** extend its fake config with the tracking fields now read by `run_training`, including `run_name` and `experiment_name`.
-- [ ] **`test_utils_and_tracking.py`:** its MLflow fixture imports the removed `rl_lib.tracking.mlflow_logger`; retarget the fixture to the current sink/builder boundary before diagnosing the remaining logger assertions.
+- [x] **`test_model_checkpoint_callback.py`:** `_RecordingLogger` is abstract because it lacks `log_artifact`, `log_config`, `log_evaluation`, and `log_parameters`. Implement minimal stubs and keep assertions focused on checkpoint behavior.
+- [x] **`test_async_artifacts_sink.py`:** add `log_table` to the fake MLflow client because `MLflowMetricsSink.log_evaluation` now calls it.
+- [x] **`test_make_env.py`:** `make_env` always applies `NumpyToTorch`, which requires a Gymnasium `VectorEnv`; the tests currently return plain `object()` sentinels. Patch the conversion wrapper or provide an appropriate fake vector environment.
+- [x] **`test_train_lifecycle.py`:** extend its fake config with the tracking fields now read by `run_training`, including `run_name` and `experiment_name`.
+- [x] **`test_utils_and_tracking.py`:** its MLflow fixture imports the removed `rl_lib.tracking.mlflow_logger`; retarget the fixture to the current sink/builder boundary before diagnosing the remaining logger assertions.
 
 ## Phase 3 — Confirm intended contracts, then update tests or source
 
