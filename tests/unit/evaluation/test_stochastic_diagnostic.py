@@ -142,6 +142,7 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
     )
 
     assert calls == [(2, 17, True), (2, 17, False)]
+    assert len(logger.metrics) == 1
     assert logger.metrics[-1] == (
         {
             "eval/diagnostic/stochastic/episodes": 2,
@@ -153,4 +154,103 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
         },
         100,
     )
-    assert logger.evaluations[-1][1] == "evaluation/stochastic_diagnostic.json"
+    assert [path for _, path in logger.evaluations] == [
+        "evaluation/stochastic_diagnostic.json"
+    ]
+
+
+def test_evaluation_callback_runs_periodically_only_at_configured_interval(
+    monkeypatch,
+):
+    calls = []
+
+    def fake_make_env(config, device):
+        return object()
+
+    def fake_run_inference(
+        policy,
+        env,
+        episodes,
+        seed,
+        device,
+        deterministic,
+    ):
+        calls.append((episodes, seed, deterministic))
+        return [EpisodeResult(reward=8.0, length=3)]
+
+    monkeypatch.setattr("rl_lib.tracking.callbacks.evaluate.make_env", fake_make_env)
+    monkeypatch.setattr(
+        "rl_lib.tracking.callbacks.evaluate.run_inference",
+        fake_run_inference,
+    )
+    logger = _MetricsLogger()
+    callback = EvaluationCallback(
+        logger=logger,
+        config=EvaluationCallbackSettings(interval=10),
+        base_env=EnvironmentSettings(id="unused", num_envs=1),
+    )
+    policy = _RecordingPolicy()
+
+    callback.on_event(CallbackEvent.ENV_STEP, step=9, policy=policy)
+    assert calls == []
+    assert logger.metrics == []
+
+    callback.on_event(CallbackEvent.ENV_STEP, step=10, policy=policy)
+
+    assert calls == [(1, None, True)]
+    assert logger.metrics == [({"eval/episode/reward": 8.0, "eval/episode/length": 3}, 10)]
+    assert logger.evaluations == []
+
+
+def test_overlapping_periodic_and_final_events_share_eval_and_run_diagnostic_once(
+    monkeypatch,
+):
+    calls = []
+
+    def fake_make_env(config, device):
+        return object()
+
+    def fake_run_inference(
+        policy,
+        env,
+        episodes,
+        seed,
+        device,
+        deterministic,
+    ):
+        calls.append(deterministic)
+        reward = 10.0 if deterministic else 6.0
+        return [
+            EpisodeResult(reward=reward, length=4),
+            EpisodeResult(reward=reward, length=4),
+        ]
+
+    monkeypatch.setattr("rl_lib.tracking.callbacks.evaluate.make_env", fake_make_env)
+    monkeypatch.setattr(
+        "rl_lib.tracking.callbacks.evaluate.run_inference",
+        fake_run_inference,
+    )
+    logger = _MetricsLogger()
+    callback = EvaluationCallback(
+        logger=logger,
+        config=EvaluationCallbackSettings(
+            interval=50,
+            on_event=CallbackEvent.ROLLOUT_END,
+            stochastic_diagnostic=True,
+        ),
+        base_env=EnvironmentSettings(id="unused", num_envs=1),
+    )
+
+    callback.on_event(
+        CallbackEvent.ROLLOUT_END,
+        step=100,
+        policy=_RecordingPolicy(),
+    )
+
+    assert calls == [True, False]
+    assert [path for _, path in logger.evaluations] == [
+        "evaluation/final_results.json",
+        "evaluation/stochastic_diagnostic.json",
+    ]
+    assert logger.metrics[0][0]["eval/final/reward_mean"] == 10.0
+    assert logger.metrics[0][1] == 100

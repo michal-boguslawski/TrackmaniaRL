@@ -11,10 +11,13 @@ def calculate_beta_concentrations(
     assert isinstance(dist, Beta)
     alphas = dist.concentration1.mean(0)
     betas = dist.concentration0.mean(0)
+    variances = dist.variance.mean(0)
+    stds = dist.stddev.mean(0)
     metrics = {
         **{f"dist/alpha_{i}": value for i, value in enumerate(alphas)},
         **{f"dist/beta_{i}": value for i, value in enumerate(betas)},
-        "dist/variance": dist.variance.mean(),
+        **{f"dist/variance_{i}": variance for i, variance in enumerate(variances)},
+        **{f"dist/std_{i}": std for i, std in enumerate(stds)},
     }
     return metrics
 

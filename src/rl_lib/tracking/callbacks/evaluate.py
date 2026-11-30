@@ -98,35 +98,37 @@ class EvaluationCallback(Callback):
     def on_event(
         self, event: CallbackEvent, step: int, policy: Policy | None = None, **kwargs
     ) -> None:
-        if event is self.cfg.on_event:
-            if step % self.cfg.interval == 0:
-                results = self._evaluate(policy, self.cfg.episodes)
-                metrics = prepare_mean_stats_from_results(results, "eval/episode")
-                self._logger.log_metrics(metrics, step)
+        periodic_due = event == self.cfg.on_event and step % self.cfg.interval == 0
+        final_due = event is CallbackEvent.ROLLOUT_END
 
-            elif event is CallbackEvent.ROLLOUT_END:
-                results = self._evaluate(policy, self.cfg.episodes)
-                summary = prepare_results_summary(results, "eval/final")
-                self._logger.log_evaluation(summary)
-                self._logger.log_metrics(summary["summary"], step)
+        if not (periodic_due or final_due):
+            return
+        results = self._evaluate(policy, self.cfg.episodes)
 
-            if self.cfg.stochastic_diagnostic and (
-                step % self.cfg.interval == 0 or event is CallbackEvent.ROLLOUT_END
-            ):
-                diagnostic_results = self._evaluate(
-                    policy,
-                    self.cfg.episodes,
-                    deterministic=False,
-                )
-                diagnostic = prepare_results_summary(
-                    diagnostic_results,
-                    "eval/diagnostic/stochastic",
-                )
-                self._logger.log_evaluation(
-                    diagnostic,
-                    artifact_path="evaluation/stochastic_diagnostic.json",
-                )
-                self._logger.log_metrics(diagnostic["summary"], step)
+        if periodic_due and not final_due:
+            metrics = prepare_mean_stats_from_results(results, "eval/episode")
+            self._logger.log_metrics(metrics, step)
+
+        if periodic_due and final_due:
+            summary = prepare_results_summary(results, "eval/final")
+            self._logger.log_evaluation(summary)
+            self._logger.log_metrics(summary["summary"], step)
+
+        if self.cfg.stochastic_diagnostic:
+            diagnostic_results = self._evaluate(
+                policy,
+                self.cfg.episodes,
+                deterministic=False,
+            )
+            diagnostic = prepare_results_summary(
+                diagnostic_results,
+                "eval/diagnostic/stochastic",
+            )
+            self._logger.log_evaluation(
+                diagnostic,
+                artifact_path="evaluation/stochastic_diagnostic.json",
+            )
+            self._logger.log_metrics(diagnostic["summary"], step)
 
     def flush(self, *args, **kwargs) -> None:
         pass

@@ -55,19 +55,19 @@ algorithm:
       entropy:
         coefficient: 1e-4
         decay: 0.99999
-        min_coefficient:  0.001
+        min_coefficient:  1e-6
 
     optimizer:
       name: Adam
       learning_rates:
-        cnn_lr: 1e-4
-        sequence_encoder_lr: 1e-4
-        actor_lr: 3e-4
-        critic_lr: 5e-4
+        cnn_lr: 3e-5
+        sequence_encoder_lr: 5e-5
+        actor_lr: 1e-4
+        critic_lr: 3e-4
 
-    # scheduler:
-    #   name: linear
-    #   end_fraction: 0.8
+    scheduler:
+      name: linear
+      end_fraction: 0.8
 
     rollout:
       steps_per_env: 2048
