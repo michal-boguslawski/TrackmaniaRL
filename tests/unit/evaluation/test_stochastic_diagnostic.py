@@ -29,6 +29,13 @@ class _SingleStepEnv:
         )
 
 
+class _CloseableEnv:
+    """Minimal closeable stand-in for an evaluation environment."""
+
+    def close(self):
+        pass
+
+
 class _RecordingPolicy:
     """Policy test double that records action-selection mode."""
 
@@ -99,7 +106,7 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
     calls = []
 
     def fake_make_env(config, device):
-        return object()
+        return _CloseableEnv()
 
     def fake_run_inference(
         policy,
@@ -140,6 +147,7 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
         step=100,
         policy=_RecordingPolicy(),
     )
+    callback.close()
 
     assert calls == [(2, 17, True), (2, 17, False)]
     assert len(logger.metrics) == 1
@@ -165,7 +173,7 @@ def test_evaluation_callback_runs_periodically_only_at_configured_interval(
     calls = []
 
     def fake_make_env(config, device):
-        return object()
+        return _CloseableEnv()
 
     def fake_run_inference(
         policy,
@@ -196,6 +204,7 @@ def test_evaluation_callback_runs_periodically_only_at_configured_interval(
     assert logger.metrics == []
 
     callback.on_event(CallbackEvent.ENV_STEP, step=10, policy=policy)
+    callback.close()
 
     assert calls == [(1, None, True)]
     assert logger.metrics == [({"eval/episode/reward": 8.0, "eval/episode/length": 3}, 10)]
@@ -208,7 +217,7 @@ def test_overlapping_periodic_and_final_events_share_eval_and_run_diagnostic_onc
     calls = []
 
     def fake_make_env(config, device):
-        return object()
+        return _CloseableEnv()
 
     def fake_run_inference(
         policy,
@@ -246,6 +255,7 @@ def test_overlapping_periodic_and_final_events_share_eval_and_run_diagnostic_onc
         step=100,
         policy=_RecordingPolicy(),
     )
+    callback.close()
 
     assert calls == [True, False]
     assert [path for _, path in logger.evaluations] == [

@@ -125,6 +125,9 @@ def run_training(
             run_seed=config.run.seed,
             modules=trainer.modules,
         )
+        if callbacks is not None:
+            # Drain callback-owned workers while their tracking sinks remain open.
+            stack.callback(callbacks.close)
         trainer.set_callbacks(callbacks)
 
         metrics_logger.log_config(config.model_dump(mode="json"))

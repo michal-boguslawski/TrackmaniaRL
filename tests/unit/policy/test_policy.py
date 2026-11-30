@@ -53,13 +53,18 @@ def test_encode_successor_uses_a_selected_history_without_advancing_policy(
     T.testing.assert_close(after_dones, before_dones)
 
 
-def test_policy_fork_copies_history_but_shares_model_modules(policy, observations):
+def test_policy_fork_deep_copies_modules_and_history(policy, observations):
     policy.encode(observations(2), T.zeros(2, dtype=T.bool))
 
     fork = policy.fork()
 
-    assert fork._encoder is policy._encoder
-    assert fork._actor is policy._actor
+    assert fork._encoder is not policy._encoder
+    assert fork._actor is not policy._actor
+    for original, copied in zip(
+        policy._encoder.parameters(), fork._encoder.parameters(), strict=True
+    ):
+        T.testing.assert_close(original, copied)
+        assert original.data_ptr() != copied.data_ptr()
     assert fork._history is not policy._history
     for original, copied in zip(
         policy._history.feature_window, fork._history.feature_window, strict=True
@@ -67,6 +72,9 @@ def test_policy_fork_copies_history_but_shares_model_modules(policy, observation
         T.testing.assert_close(original, copied)
         assert original.data_ptr() != copied.data_ptr()
 
+    policy.eval()
+    assert not policy._encoder.training
+    assert fork._encoder.training
 
 def test_policy_train_and_eval_delegate_to_encoder_and_actor(policy):
     policy.eval()

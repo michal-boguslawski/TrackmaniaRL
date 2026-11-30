@@ -8,6 +8,13 @@ from rl_lib.tracking.config.callbacks.evaluation import EvaluationCallbackSettin
 from rl_lib.tracking.sinks.base import MetricsSink
 
 
+class _CloseableEnv:
+    """Minimal closeable stand-in for an evaluation environment."""
+
+    def close(self):
+        pass
+
+
 class _Sink(MetricsSink):
     def __init__(self):
         self.metrics = []
@@ -40,7 +47,7 @@ def test_evaluation_callback_triggers_periodic_and_final_evaluations(
 ):
     monkeypatch.setattr(
         "rl_lib.tracking.callbacks.evaluate.make_env",
-        lambda config, device: object(),
+        lambda config, device: _CloseableEnv(),
     )
     sink = _Sink()
     callback = EvaluationCallback(
@@ -52,19 +59,24 @@ def test_evaluation_callback_triggers_periodic_and_final_evaluations(
     calls = []
     results = [EpisodeResult(2.0, 4), EpisodeResult(6.0, 8)]
     monkeypatch.setattr(
-        callback,
-        "_evaluate",
-        lambda current_policy, episodes, **kwargs: calls.append(
-            (current_policy, episodes, kwargs)
+        "rl_lib.tracking.callbacks.evaluate.run_inference",
+        lambda current_policy, env, **kwargs: calls.append(
+            (current_policy, env, kwargs)
         )
         or results,
     )
 
     callback.on_event(CallbackEvent.ENV_STEP, step=1, policy=policy)
     callback.on_event(CallbackEvent.ENV_STEP, step=2, policy=policy)
+    callback.close()
 
     assert len(calls) == 1
-    assert [entry[1] for entry in calls] == [2]
+    assert calls[0][2] == {
+        "episodes": 2,
+        "seed": 9,
+        "device": "cpu",
+        "deterministic": True,
+    }
     assert sink.metrics == [
         ({"eval/episode/reward": 4.0, "eval/episode/length": 6}, 2),
     ]

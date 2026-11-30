@@ -5,6 +5,7 @@ CallbackList dispatches each event to its registered callbacks.
 """
 
 from abc import ABC, abstractmethod
+from contextlib import ExitStack
 from enum import StrEnum
 from typing import Any
 
@@ -32,6 +33,9 @@ class Callback(ABC):
     def flush(self) -> None:
         """Flush any buffered callback data."""
 
+    def close(self) -> None:
+        """Release callback-owned resources after training stops."""
+
 
 class CallbackList(Callback):
     """Dispatch callback events in registration order.
@@ -42,6 +46,7 @@ class CallbackList(Callback):
 
     def __init__(self, callbacks: list[Callback] | None = None):
         self._callbacks: list[Callback] = callbacks or []
+        self._closed = False
 
     def on_event(
         self,
@@ -54,3 +59,16 @@ class CallbackList(Callback):
     def flush(self) -> None:
         for callback in self._callbacks:
             callback.flush()
+
+    def close(self) -> None:
+        """Close callbacks that own background work or other resources.
+
+        Closers run in reverse registration order, and all are attempted even
+        if one reports a worker failure.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        with ExitStack() as stack:
+            for callback in self._callbacks:
+                stack.callback(callback.close)

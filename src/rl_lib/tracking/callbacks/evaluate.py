@@ -1,26 +1,24 @@
-"""Collector callback: periodic and final policy evaluation.
-
-Creates a copy of the training agent (same network, different instance)
-and runs evaluation episodes in a separate environment at configured
-intervals and at the end of training.
-"""
+"""Collector callback for background periodic and final policy evaluation."""
 
 from __future__ import annotations
 
+from functools import partial
 from logging import getLogger
+from typing import Any
 
 import torch as T
+from gymnasium.vector import VectorEnv
 
 from rl_lib.envs.eval_env import eval_env_settings
 from rl_lib.envs.make_env import make_env
 from rl_lib.envs.settings.env import EnvironmentSettings
 from rl_lib.evaluation.inference import run_inference
-from rl_lib.evaluation.models import EpisodeResult
 from rl_lib.evaluation.utils import (
     prepare_mean_stats_from_results,
     prepare_results_summary,
 )
 from rl_lib.policy.policy import Policy
+from rl_lib.tracking.callbacks.background import SingleFlightWorker
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
 from rl_lib.tracking.config.callbacks.evaluation import EvaluationCallbackSettings
 from rl_lib.tracking.sinks.base import MetricsSink
@@ -31,18 +29,13 @@ logger = getLogger(__name__)
 class EvaluationCallback(Callback):
     """Evaluate the current policy periodically and after training completes.
 
-    Uses a copy of the training agent (shares network weights) to run
-    deterministic episodes in a fresh environment. Logs results with
-    'periodic' or 'final' scope to distinguish scheduled vs final eval.
+    Each scheduled job uses an independent policy snapshot and a worker-owned
+    evaluation environment. Jobs run in the background and use single-flight
+    scheduling so slow episodes cannot create an unbounded backlog.
 
     Attributes:
-        agent: Copy of training agent for evaluation.
-        cfg: EvaluationCallbackSettings (interval, episodes, etc.).
-        _loggers: MetricsLogger backends.
-        env: Evaluation environment (single env, sync, no reward normalization).
-        _training_steps: Total steps from rollout config (for final eval timing).
-        _evaluation_index: Counter for seeding periodic evaluations.
-        _last_evaluation_step: Step of last periodic evaluation.
+        cfg: Evaluation settings for interval, episode count, and diagnostics.
+        _worker: Single-flight worker that owns the evaluation environment.
     """
 
     def __init__(
@@ -52,58 +45,54 @@ class EvaluationCallback(Callback):
         base_env: EnvironmentSettings,
         device: T.device | str = "cpu",
         run_seed: int | None = None,
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         """Initialize evaluation callback.
 
         Args:
-            agent: Training agent (network weights shared, new instance created).
-            metrics_loggers: Tracking backends for result logging.
+            logger: Tracking sink for evaluation metrics and summaries.
             config: Evaluation settings including environment, interval, episodes.
+            base_env: Training environment settings used to build the evaluation
+                environment.
+            device: Device for environment observations and inference.
+            run_seed: Optional seed used when resetting the evaluation environment.
+            *args: Ignored compatibility arguments.
+            **kwargs: Ignored compatibility keyword arguments.
         """
         self.cfg = config
         self._logger = logger
         self.device = device
         self.run_seed = run_seed
 
-        self._env = make_env(
-            eval_env_settings(
-                base_env,
-                num_envs=self.cfg.num_envs,
-            ),
-            device=device,
+        self._environment_settings = eval_env_settings(
+            base_env,
+            num_envs=self.cfg.num_envs,
+        )
+        self._worker = SingleFlightWorker(
+            lambda: make_env(self._environment_settings, device=self.device),
+            lambda env: env.close(),
+            name="evaluation",
         )
 
-    def _evaluate(
+    def _run_evaluation(
         self,
+        env: VectorEnv,
         policy: Policy,
-        episodes: int,
-        *,
-        deterministic: bool = True,
-    ) -> list[EpisodeResult]:
-        """Run evaluation episodes with deterministic or sampled actions."""
-
-        logger.debug(f"Start evaluation on {self.cfg.on_event}")
+        step: int,
+        periodic_due: bool,
+        final_due: bool,
+    ) -> None:
+        """Run and log one scheduled evaluation job."""
+        logger.debug("Start evaluation on %s", self.cfg.on_event)
         results = run_inference(
-            policy.fork(),
-            self._env,
-            episodes=episodes,
+            policy,
+            env,
+            episodes=self.cfg.episodes,
             seed=self.run_seed,
             device=self.device,
-            deterministic=deterministic,
+            deterministic=True,
         )
-        return results
-
-    def on_event(
-        self, event: CallbackEvent, step: int, policy: Policy | None = None, **kwargs
-    ) -> None:
-        periodic_due = event == self.cfg.on_event and step % self.cfg.interval == 0
-        final_due = event is CallbackEvent.ROLLOUT_END
-
-        if not (periodic_due or final_due):
-            return
-        results = self._evaluate(policy, self.cfg.episodes)
 
         if periodic_due and not final_due:
             metrics = prepare_mean_stats_from_results(results, "eval/episode")
@@ -115,9 +104,12 @@ class EvaluationCallback(Callback):
             self._logger.log_metrics(summary["summary"], step)
 
         if self.cfg.stochastic_diagnostic:
-            diagnostic_results = self._evaluate(
+            diagnostic_results = run_inference(
                 policy,
-                self.cfg.episodes,
+                env,
+                episodes=self.cfg.episodes,
+                seed=self.run_seed,
+                device=self.device,
                 deterministic=False,
             )
             diagnostic = prepare_results_summary(
@@ -130,5 +122,35 @@ class EvaluationCallback(Callback):
             )
             self._logger.log_metrics(diagnostic["summary"], step)
 
+    def on_event(
+        self,
+        event: CallbackEvent,
+        step: int,
+        policy: Policy | None = None,
+        **kwargs: Any,
+    ) -> None:
+        periodic_due = event == self.cfg.on_event and step % self.cfg.interval == 0
+        final_due = event is CallbackEvent.ROLLOUT_END
+
+        if not (periodic_due or final_due):
+            return
+
+        if policy is None:
+            raise TypeError("Missing policy")
+
+        self._worker.submit(
+            lambda: partial(
+                self._run_evaluation,
+                policy=policy.fork(),
+                step=step,
+                periodic_due=periodic_due,
+                final_due=final_due,
+            )
+        )
+
     def flush(self, *args, **kwargs) -> None:
-        pass
+        """Keep collector flushes non-blocking while evaluation runs."""
+
+    def close(self) -> None:
+        """Drain evaluation and close its environment on the worker thread."""
+        self._worker.close()
