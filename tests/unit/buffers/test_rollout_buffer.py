@@ -15,7 +15,7 @@ import pytest
 import torch as T
 
 from rl_lib.buffers.rollout_buffer import RolloutBuffer, RolloutStep
-from rl_lib.run_config import RolloutSettings
+from rl_lib.buffers.settings.rollout import RolloutSettings
 
 
 SIZE = 4
@@ -31,7 +31,7 @@ LAMBDA = 0.5
 @pytest.fixture
 def buffer() -> RolloutBuffer:
     return RolloutBuffer(
-        RolloutSettings(buffer_size=SIZE, gamma=GAMMA, gae_lambda=LAMBDA),
+        RolloutSettings(steps_per_env=SIZE, gamma=GAMMA, gae_lambda=LAMBDA),
         stack_size=STACK_SIZE,
     )
 
@@ -57,7 +57,11 @@ def step_factory():
             reward=T.full((NUM_ENVS,), reward),
             terminated=terminated if terminated is not None else T.zeros(NUM_ENVS, dtype=T.bool),
             truncated=truncated if truncated is not None else T.zeros(NUM_ENVS, dtype=T.bool),
-            truncated_value=truncated_value,
+            truncated_value=(
+                truncated_value
+                if truncated_value is not None
+                else T.zeros(NUM_ENVS)
+            ),
         )
 
     return make
@@ -155,8 +159,9 @@ def test_padding_only_happens_at_the_start_of_a_buffer(buffer: RolloutBuffer, st
 
 def test_is_full_after_exactly_size_steps(buffer: RolloutBuffer, step_factory):
     for index in range(SIZE):
-        assert buffer.is_full() is (index == SIZE)
+        assert not buffer.is_full()
         buffer.add(step_factory(index=index))
+        assert buffer.is_full() is (index == SIZE - 1)
 
     assert buffer.is_full() is True
 

@@ -3,6 +3,7 @@
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
 
 from rl_lib.tracking.callbacks.base import CallbackEvent
 from rl_lib.tracking.callbacks.episode_statistics import (
@@ -99,3 +100,60 @@ def test_step_mode_ignores_environment_steps_without_completed_episodes() -> Non
     )
 
     logger.log_metrics.assert_not_called()
+
+
+def test_step_mode_reads_aggregated_same_step_final_info() -> None:
+    logger = Mock()
+    callback = EpisodeStatisticLoggerCallback(
+        logger,
+        EpisodeStatisticsCallbackSettings(mode="step"),
+    )
+
+    callback.on_event(
+        CallbackEvent.ENV_STEP,
+        step=7,
+        info={
+            "final_info": {
+                "_episode": np.array([True, False]),
+                "episode": {
+                    "r": np.array([5.0, 0.0]),
+                    "l": np.array([9, 0]),
+                },
+            }
+        },
+    )
+
+    logger.log_metrics.assert_called_once_with(
+        {
+            "train/episode/reward_mean": 5.0,
+            "train/episode/length_mean": 9.0,
+            "train/episode/n": 1.0,
+        },
+        step=7,
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the callback currently supports aggregated mapping final_info only",
+)
+def test_step_mode_reads_per_environment_final_info_list() -> None:
+    logger = Mock()
+    callback = EpisodeStatisticLoggerCallback(
+        logger,
+        EpisodeStatisticsCallbackSettings(mode="step"),
+    )
+
+    callback.on_event(
+        CallbackEvent.ENV_STEP,
+        step=7,
+        info={
+            "_final_info": np.array([True, False]),
+            "final_info": [
+                {"episode": {"r": 5.0, "l": 9}},
+                None,
+            ],
+        },
+    )
+
+    logger.log_metrics.assert_called_once()

@@ -1,4 +1,4 @@
-"""Tests for implicit trainer registration and construction."""
+"""Tests for trainer registration and dynamic trainer construction."""
 
 import sys
 from pkgutil import ModuleInfo
@@ -8,38 +8,52 @@ import pytest
 from rl_lib.tracking.verbosity import Verbosity
 from rl_lib.training import factory
 from rl_lib.training.ppo.trainer import PPOTrainer
-from rl_lib.training.settings import TrainerSettings
+from rl_lib.training.ppo.config.trainer import PPOTrainerSettings
 
 
-def _isolate_registry(monkeypatch, registry: dict) -> None:
-    """Replace the registry and stop discovery from repopulating it."""
+def _config() -> PPOTrainerSettings:
+    return PPOTrainerSettings(
+        optimization={"minibatch_size": 2, "epochs": 1},
+        rollout={"steps_per_env": 4},
+    )
+
+
+def _isolate_registry(monkeypatch, registry):
     monkeypatch.setattr(factory, "_TRAINER_REGISTRY", registry)
     monkeypatch.setattr(factory, "_algorithms_discovered", True)
 
 
-def test_ppo_registers_itself_when_its_package_is_imported():
+def test_ppo_registers_when_its_package_is_imported():
     import rl_lib.training.ppo  # noqa: F401
 
     assert factory._TRAINER_REGISTRY["ppo"] is PPOTrainer
 
 
-def test_create_trainer_builds_ppo_without_naming_it_in_the_factory(agent):
-    trainer = factory.create_trainer("ppo", agent=agent, config=TrainerSettings())
+def test_create_trainer_builds_ppo_from_current_module_and_settings(
+    modules, monkeypatch
+):
+    monkeypatch.setattr(factory, "_algorithms_discovered", True)
+
+    trainer = factory.create_trainer(
+        "ppo", modules=modules, config=_config(), total_steps=100
+    )
 
     assert isinstance(trainer, PPOTrainer)
 
 
-def test_create_trainer_forwards_the_verbosity_to_the_algorithm(agent):
+def test_create_trainer_forwards_verbosity_to_ppo(modules, monkeypatch):
+    monkeypatch.setattr(factory, "_algorithms_discovered", True)
+
     trainer = factory.create_trainer(
-        "ppo", agent=agent, config=TrainerSettings(), verbosity=1
+        "ppo", modules=modules, config=_config(), total_steps=100, verbosity=1
     )
 
     assert trainer._verbosity == Verbosity.CORE
 
 
-def test_create_trainer_constructs_a_registered_trainer(monkeypatch):
+def test_create_trainer_builds_a_registered_trainer(monkeypatch):
     class FakeTrainer:
-        def __init__(self, label: str):
+        def __init__(self, label):
             self.label = label
 
     _isolate_registry(monkeypatch, {})
@@ -52,29 +66,27 @@ def test_create_trainer_constructs_a_registered_trainer(monkeypatch):
 
 
 def test_create_trainer_rejects_an_unregistered_algorithm(monkeypatch):
-    _isolate_registry(monkeypatch, {"ppo": object})
+    _isolate_registry(monkeypatch, {})
 
     with pytest.raises(ValueError, match="unknown training algorithm 'sac'"):
         factory.create_trainer("sac")
 
 
-def test_register_trainer_rejects_a_duplicate_algorithm(monkeypatch):
+def test_register_trainer_rejects_duplicate_and_empty_names(monkeypatch):
     _isolate_registry(monkeypatch, {"ppo": object})
 
     with pytest.raises(ValueError, match="already registered"):
         factory.register_trainer("PPO", object)
+    with pytest.raises(ValueError, match="cannot be empty"):
+        factory.register_trainer("  ", object)
 
 
-def test_create_trainer_imports_algorithm_packages_it_does_not_know(tmp_path, monkeypatch):
-    """A new algorithm package becomes selectable without editing the factory."""
+def test_create_trainer_discovers_algorithm_packages(tmp_path, monkeypatch):
     package = tmp_path / "discovered_algorithm"
     package.mkdir()
     (package / "__init__.py").write_text(
         "from rl_lib.training.factory import register_trainer\n"
-        "\n"
-        "class DiscoveredTrainer:\n"
-        "    pass\n"
-        "\n"
+        "class DiscoveredTrainer: pass\n"
         "register_trainer('discovered', DiscoveredTrainer)\n",
         encoding="utf-8",
     )
@@ -86,6 +98,7 @@ def test_create_trainer_imports_algorithm_packages_it_does_not_know(tmp_path, mo
         "iter_modules",
         lambda path, prefix: [ModuleInfo(None, "discovered_algorithm", True)],
     )
+
     try:
         trainer = factory.create_trainer("discovered")
     finally:

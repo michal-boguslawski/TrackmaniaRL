@@ -1,27 +1,51 @@
-"""Tests for source-specific model checkpoint loading."""
+"""Tests for local and MLflow checkpoint loading."""
 
 from types import SimpleNamespace
 
+import pytest
 import torch as T
 
-from rl_lib.checkpoint_loaders import MLflowCheckpointLoader
-from rl_lib.networks.factory import Network
+from rl_lib.checkpoint_loaders import LocalCheckpointLoader, MLflowCheckpointLoader
 
 
-def _make_network(network_config) -> Network:
-    """Build a test network with the shared lightweight test topology."""
-    return Network(
-        observation_dim=1,
-        action_dim=3,
-        stack_size=2,
-        config=network_config,
-    )
+def _linear() -> T.nn.Linear:
+    return T.nn.Linear(3, 2)
 
 
-def test_mlflow_loader_loads_compiled_final_model(
-    monkeypatch, network_config, network: Network
-):
-    source = _make_network(network_config)
+def test_local_loader_restores_state_dict_and_accepts_compiled_prefix(tmp_path):
+    source = _linear()
+    expected = {key: value.clone() for key, value in source.state_dict().items()}
+    target = _linear()
+    path = tmp_path / "checkpoint.pt"
+    T.save({f"_orig_mod.{key}": value for key, value in expected.items()}, path)
+
+    assert LocalCheckpointLoader(path).load(target, "cpu") is target
+    for key, value in target.state_dict().items():
+        T.testing.assert_close(value, expected[key])
+
+
+def test_local_loader_accepts_a_serialized_model(tmp_path):
+    source = _linear()
+    target = _linear()
+    path = tmp_path / "model.pt"
+    T.save(source, path)
+
+    LocalCheckpointLoader(path).load(target, "cpu")
+
+    for key, value in target.state_dict().items():
+        T.testing.assert_close(value, source.state_dict()[key])
+
+
+def test_local_loader_rejects_incompatible_state_dict(tmp_path):
+    path = tmp_path / "bad.pt"
+    T.save(T.nn.Linear(4, 2).state_dict(), path)
+
+    with pytest.raises(RuntimeError):
+        LocalCheckpointLoader(path).load(_linear(), "cpu")
+
+
+def test_mlflow_loader_loads_final_model(monkeypatch):
+    source = _linear()
     expected = {key: value.clone() for key, value in source.state_dict().items()}
     calls = {}
     fake_mlflow = SimpleNamespace(
@@ -32,25 +56,19 @@ def test_mlflow_loader_loads_compiled_final_model(
         ),
     )
     monkeypatch.setattr("rl_lib.checkpoint_loaders.mlflow", fake_mlflow)
+    target = _linear()
 
-    loaded = MLflowCheckpointLoader("runs:/run-123/final_model").load(network, "cpu")
-
-    assert loaded is network
-    assert calls["uri"] == "runs:/run-123/final_model"
-    for key, value in network.state_dict().items():
+    assert MLflowCheckpointLoader("runs:/run-123/final_model").load(target, "cpu") is target
+    assert calls == {"uri": "runs:/run-123/final_model", "map_location": "cpu"}
+    for key, value in target.state_dict().items():
         T.testing.assert_close(value, expected[key])
 
 
-def test_mlflow_loader_downloads_periodic_state_dict(
-    monkeypatch, tmp_path, network_config, network: Network
-):
-    source = _make_network(network_config)
+def test_mlflow_loader_downloads_selected_state_dict(monkeypatch, tmp_path):
+    source = _linear()
     expected = {key: value.clone() for key, value in source.state_dict().items()}
     checkpoint_path = tmp_path / "checkpoint.pth"
-    T.save(
-        {"state_dict": {f"_orig_mod.{key}": value for key, value in expected.items()}},
-        checkpoint_path,
-    )
+    T.save({"state_dict": expected}, checkpoint_path)
     calls = {}
     fake_mlflow = SimpleNamespace(
         artifacts=SimpleNamespace(
@@ -58,19 +76,17 @@ def test_mlflow_loader_downloads_periodic_state_dict(
             or str(checkpoint_path),
         ),
         pytorch=SimpleNamespace(
-            load_model=lambda *args, **kwargs: (_ for _ in ()).throw(
-                AssertionError("periodic checkpoints are state dicts, not models")
-            ),
+            load_model=lambda *args, **kwargs: pytest.fail("must load state-dict artifact"),
         ),
     )
     monkeypatch.setattr("rl_lib.checkpoint_loaders.mlflow", fake_mlflow)
+    target = _linear()
 
-    loaded = MLflowCheckpointLoader("run-123", checkpoint_step=500).load(network, "cpu")
+    MLflowCheckpointLoader("run-123", checkpoint_step=500).load(target, "cpu")
 
-    assert loaded is network
     assert calls == {
         "run_id": "run-123",
-        "artifact_path": "checkpoints/step_500/state_dict.pth",
+        "artifact_path": "checkpoints/step_0000500/state_dict.pth",
     }
-    for key, value in network.state_dict().items():
+    for key, value in target.state_dict().items():
         T.testing.assert_close(value, expected[key])

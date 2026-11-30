@@ -1,64 +1,24 @@
-from rl_lib.run_config import RunConfig
+"""Tests for the current callback registry."""
+
+from rl_lib.tracking.callbacks.episode_statistics import EpisodeStatisticLoggerCallback
 from rl_lib.tracking.callbacks.evaluate import EvaluationCallback
-from rl_lib.tracking.callbacks.factory import create_callbacks
 from rl_lib.tracking.callbacks.metrics_logger import MetricsLoggingCallback
 from rl_lib.tracking.callbacks.model_checkpoint import ModelCheckpointCallback
-from rl_lib.tracking.callbacks.params_logger import ParamsLoggingCallback
-from rl_lib.tracking.callbacks.record_statistics import RecordStatisticLoggerCallback
-from rl_lib.tracking.sinks.base import MetricsSink
+from rl_lib.tracking.callbacks.record_video import RecordVideoCallback
+from rl_lib.tracking.callbacks.registry import CALLBACK_REGISTRY
 
 
-class _Logger(MetricsSink):
-    def log_metrics(self, metrics, step):
-        pass
+def test_registry_maps_configured_callback_names_to_current_classes():
+    assert CALLBACK_REGISTRY == {
+        "metrics_logger": MetricsLoggingCallback,
+        "episode_statistics": EpisodeStatisticLoggerCallback,
+        "record_video": RecordVideoCallback,
+        "evaluation": EvaluationCallback,
+        "model_checkpoint": ModelCheckpointCallback,
+    }
 
 
-class _UnusedEnv:
-    def close(self):
-        pass
+def test_every_registered_callback_uses_the_shared_callback_interface():
+    from rl_lib.tracking.callbacks.base import Callback
 
-
-def test_callback_factory_creates_configured_callbacks_in_their_groups(
-    monkeypatch, agent, network_config
-):
-    config = RunConfig.model_validate(
-        {
-            "environment": {
-                "id": "unused",
-                "wrappers": [{"name": "record_episode_stats"}],
-            },
-            "agent": {"stack_size": agent.stack_size},
-            "network": network_config.model_dump(),
-            "callbacks": [
-                {"name": "checkpoints", "interval": 200},
-                {"name": "metrics"},
-                {"name": "episode_statistics"},
-                {
-                    "name": "evaluation",
-                    "interval": 10,
-                    "episodes": 2,
-                    "final_episodes": 3,
-                },
-            ],
-        }
-    )
-    monkeypatch.setattr(
-        "rl_lib.training.callbacks.evaluate.make_env", lambda environment: _UnusedEnv()
-    )
-
-    groups = create_callbacks(
-        config,
-        agent,
-        agent,
-        [_Logger()],
-        run_config={"run": "test"},
-    )
-
-    assert [type(callback) for callback in groups.trainer] == [MetricsLoggingCallback]
-    assert [type(callback) for callback in groups.collector] == [
-        ParamsLoggingCallback,
-        ModelCheckpointCallback,
-        RecordStatisticLoggerCallback,
-        EvaluationCallback,
-    ]
-    assert groups.collector[1]._interval == 200
+    assert all(issubclass(callback, Callback) for callback in CALLBACK_REGISTRY.values())

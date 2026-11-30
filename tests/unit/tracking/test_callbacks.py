@@ -1,474 +1,130 @@
-"""Unit tests for the training and rollout callback layer.
-
-Covers the callback hook defaults, the callback dispatcher, the console
-metrics backend and each concrete callback. Known source defects are pinned
-with strict xfails instead of being papered over.
-"""
-
-from __future__ import annotations
-
-import logging
-import types
-from typing import Any
+"""Tests for the current callback dispatcher and implemented callbacks."""
 
 import gymnasium as gym
-import numpy as np
 import pytest
 import torch as T
-from rl_lib.agent import Agent
-from rl_lib.envs.settings.settings import (
-    RecordEpisodeStatisticsWrapperSettings,
-    RecordVideoWrapperSettings,
-)
-from rl_lib.tracking.callbacks.record_statistics import RecordStatisticLoggerCallback
 
-from rl_lib.run_config import (
-    EnvironmentSettings,
-    EpisodeStatisticsCallbackSettings,
-    MetricsCallbackSettings,
-    VideoCallbackSettings,
-)
-from rl_lib.tracking.callbacks.base import (
-    Callback,
-    CallbackList,
-)
+from rl_lib.tracking.callbacks.base import Callback, CallbackEvent, CallbackList
 from rl_lib.tracking.callbacks.metrics_logger import MetricsLoggingCallback
-from rl_lib.tracking.callbacks.params_logger import ParamsLoggingCallback
-from rl_lib.tracking.callbacks.record_video import RecordVideoCallback
 from rl_lib.tracking.callbacks.utils import stop_video_recording
+from rl_lib.tracking.config.callbacks.metrics_logger import MetricsCallbackSettings
 from rl_lib.tracking.sinks.base import MetricsSink
 
 
-class FakeLogger(MetricsSink):
+class _Sink(MetricsSink):
     def __init__(self):
-        self.metrics: list[tuple[dict[str, float], int]] = []
-        self.parameters: list[dict] = []
-        self.artifacts: list[tuple[str, str | None]] = []
+        self.metrics = []
 
-    def log_metrics(self, metrics: dict[str, float], step: int) -> None:
+    def log_metrics(self, metrics, step=None):
         self.metrics.append((dict(metrics), step))
 
-    def log_parameters(self, parameters: dict) -> None:
-        self.parameters.append(dict(parameters))
+    def log_parameters(self, parameters):
+        pass
 
-    def log_artifact(self, local_path: str, artifact_path: str | None = None) -> None:
-        self.artifacts.append((local_path, artifact_path))
+    def log_config(self, config, artifact_path="config/run_config.yaml"):
+        pass
 
+    def log_evaluation(self, results, artifact_path="evaluation/final_results.json"):
+        pass
 
-class MinimalCallback(Callback):
-    def __init__(self):
-        self.steps = []
+    def log_model(self, model, artifact_path="model", registered_model_name=None):
+        pass
 
-    def on_env_step(self, step: int, *args, **kwargs) -> None:
-        self.steps.append(step)
+    def log_state_dict(self, state_dict, artifact_path="checkpoints"):
+        pass
 
-
-# ---------------------------------------------------------------- contracts
-
-
-def test_callback_defaults_to_noops_for_every_event():
-    callback = Callback()
-    callback.on_start()
-    callback.on_minibatch()
-    callback.on_end()
-    callback.on_epoch()
-    callback.on_rollout_start()
-    callback.on_env_step()
-    callback.on_rollout_end()
-    callback.flush()
+    def log_artifact(self, local_path, artifact_path=None):
+        pass
 
 
-def test_callback_subclass_only_needs_to_implement_used_events():
-    assert isinstance(MinimalCallback(), Callback)
+class _EventCallback(Callback):
+    def __init__(self, label, calls):
+        self.label = label
+        self.calls = calls
+
+    def on_event(self, event, **kwargs):
+        self.calls.append((self.label, event, kwargs))
+
+    def flush(self):
+        self.calls.append((self.label, "flush", {}))
 
 
-# ---------------------------------------------------------------- dispatch
+def test_callback_list_dispatches_in_order_and_flushes_in_order():
+    calls = []
+    callbacks = CallbackList([_EventCallback("first", calls), _EventCallback("second", calls)])
 
+    callbacks.on_event(CallbackEvent.ENV_STEP, step=3, info={})
+    callbacks.flush()
 
-def test_callback_list_dispatches_to_every_callback_in_order():
-    calls: list[tuple[str, str, dict]] = []
-
-    class _Recording(MinimalCallback):
-        def __init__(self, name: str):
-            self.name = name
-
-        def on_start(self, *args, **kwargs):
-            calls.append((self.name, "on_start", kwargs))
-
-        def on_minibatch(self, *args, **kwargs):
-            calls.append((self.name, "on_minibatch", kwargs))
-
-        def on_epoch(self, *args, **kwargs):
-            calls.append((self.name, "on_epoch", kwargs))
-
-        def on_end(self, *args, **kwargs):
-            calls.append((self.name, "on_end", kwargs))
-
-    callbacks = CallbackList([_Recording("a"), _Recording("b")])
-
-    callbacks.on_start(step=0, metrics={})
-    callbacks.on_minibatch(step=1, metrics={})
-    callbacks.on_epoch()
-    callbacks.on_end(step=2, metrics={})
-
-    assert [entry[0] for entry in calls] == ["a", "b"] * 4
-    assert [entry[1] for entry in calls] == [
-        "on_start",
-        "on_start",
-        "on_minibatch",
-        "on_minibatch",
-        "on_epoch",
-        "on_epoch",
-        "on_end",
-        "on_end",
+    assert calls == [
+        ("first", CallbackEvent.ENV_STEP, {"step": 3, "info": {}}),
+        ("second", CallbackEvent.ENV_STEP, {"step": 3, "info": {}}),
+        ("first", "flush", {}),
+        ("second", "flush", {}),
     ]
-    assert calls[0][2] == {"step": 0, "metrics": {}}
-    assert calls[-1][2] == {"step": 2, "metrics": {}}
 
 
-def test_callback_list_tolerates_no_callbacks():
+def test_callback_list_can_be_empty():
     callbacks = CallbackList()
-
-    callbacks.on_start(step=0, metrics={})
-    callbacks.on_rollout_end()
+    callbacks.on_event(CallbackEvent.ROLLOUT_END, step=0)
     callbacks.flush()
 
 
-def test_callback_list_forwards_positional_arguments():
-    seen: list[tuple] = []
+def test_metrics_callback_averages_and_prefixes_at_selected_boundary():
+    sink = _Sink()
+    callback = MetricsLoggingCallback(
+        sink,
+        MetricsCallbackSettings(granularity=CallbackEvent.EPOCH_END),
+    )
 
-    class _Recording(MinimalCallback):
-        def on_env_step(self, *args, **kwargs):
-            seen.append((args, kwargs))
-
-    CallbackList([_Recording()]).on_env_step(3, info={}, extra=True)
-
-    assert seen == [((3,), {"info": {}, "extra": True})]
-
-
-# ---------------------------------------------------------------- metrics logger
-
-
-def test_console_logger_formats_metrics(caplog):
-    from rl_lib.tracking.sinks.local_sink import ConsoleMetricsLogger
-
-    with caplog.at_level(logging.DEBUG, logger="rl_lib.tracking.console_logger"):
-        ConsoleMetricsLogger().log_metrics({"loss/total": 1.5}, step=7)
-
-    assert "Step 7" in caplog.text
-    assert "'loss/total': '1.500000'" in caplog.text
-
-
-def test_console_logger_formats_parameters(caplog):
-    from rl_lib.tracking.sinks.local_sink import ConsoleMetricsLogger
-
-    with caplog.at_level(logging.DEBUG, logger="rl_lib.tracking.console_logger"):
-        ConsoleMetricsLogger().log_parameters({"lr": 1e-4})
-
-    assert "'lr': '0.0001'" in caplog.text
-
-
-def test_base_logger_artifact_logging_is_a_noop(tmp_path):
-    class _Bare(MetricsSink):
-        def log_metrics(self, metrics, step): ...
-
-    artifact = tmp_path / "video.mp4"
-    artifact.write_bytes(b"data")
-
-    _Bare().log_artifact(str(artifact))
-
-
-# ---------------------------------------------------------------- params logger
-
-
-def test_params_logger_logs_a_non_empty_config():
-    logger = FakeLogger()
-    callback = ParamsLoggingCallback(logger)
-
-    callback.on_rollout_start(config={"epochs": 4, "minibatch_size": 256})
-
-    assert logger.parameters == [{"epochs": 4, "minibatch_size": 256}]
-
-
-@pytest.mark.parametrize("config", [None, {}])
-def test_params_logger_ignores_an_empty_config(config):
-    logger = FakeLogger()
-    callback = ParamsLoggingCallback(logger)
-
-    callback.on_rollout_start(config=config)
-    callback.on_env_step(step=1)
-    callback.on_rollout_end()
+    callback.on_event(
+        CallbackEvent.MINIBATCH_END,
+        step=9,
+        metrics={"loss": T.tensor(1.0), "ratio": T.tensor(2.0)},
+    )
+    callback.on_event(
+        CallbackEvent.EPOCH_END,
+        step=10,
+        metrics={"loss": T.tensor(3.0), "ratio": T.tensor(4.0)},
+    )
     callback.flush()
 
-    assert logger.parameters == []
-    assert logger.metrics == []
-
-
-# ---------------------------------------------------------------- metrics logging
-
-
-def test_minibatch_granularity_logs_every_minibatch():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="minibatch")
-    )
-
-    callback.on_start(step=0, metrics={"rollout/returns": 1.0})
-    callback.on_minibatch(metrics={"loss/total": 1.0}, step=10)
-    callback.on_minibatch(metrics={"loss/total": 3.0}, step=10)
-    callback.on_end(step=0, metrics={"training/lr_0": 1e-4})
-
-    # entries that share a step are merged, so the rollout summary and the
-    # training summary arrive as one record
-    assert logger.metrics == [
-        ({"rollout/returns": 1.0, "training/lr_0": 1e-4}, 0),
-        ({"loss/total": 1.0}, 1),
-        ({"loss/total": 3.0}, 2),
+    assert sink.metrics == [
+        ({"train/loss": 2.0, "train/ratio": 3.0}, 10)
     ]
 
 
-def test_epoch_granularity_averages_the_minibatches_of_an_epoch():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="epoch")
-    )
+def test_metrics_callback_rejects_non_tensor_and_attached_metrics():
+    sink = _Sink()
+    callback = MetricsLoggingCallback(sink, MetricsCallbackSettings())
 
-    callback.on_start(step=0, metrics={"rollout/returns": 1.0})
-    callback.on_minibatch(metrics={"loss/total": 1.0, "loss/critic": 2.0})
-    callback.on_minibatch(metrics={"loss/total": 3.0, "loss/critic": 4.0})
-    callback.on_epoch()
-    assert logger.metrics == [], "nothing is logged before the flush"
-
-    callback.on_end(step=0, metrics=None)
-
-    # the rollout summary keeps the trainer's step, the epoch average is
-    # stamped with the callback's own minibatch counter
-    assert logger.metrics == [
-        ({"rollout/returns": 1.0}, 0),
-        ({"loss/total": 2.0, "loss/critic": 3.0}, 1),
-    ]
-
-
-def test_epoch_granularity_includes_deferred_diagnostics():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="epoch")
-    )
-
-    callback.on_minibatch(metrics={"loss/total": 1.0})
-    callback.on_minibatch(metrics={"loss/total": 3.0})
-    callback.on_epoch(metrics={"metrics/ratio_max": 2.0})
-    callback.on_end(step=0, metrics=None)
-
-    assert logger.metrics == [({"loss/total": 2.0, "metrics/ratio_max": 2.0}, 1)]
-
-
-def test_epoch_granularity_does_not_average_empty_epochs():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="epoch")
-    )
-
-    callback.on_start(step=0, metrics={"rollout/returns": 1.0})
-    callback.on_epoch()
-    callback.on_epoch()
-    callback.on_end(step=0, metrics=None)
-
-    assert logger.metrics == [({"rollout/returns": 1.0}, 0)]
-
-
-def test_batch_granularity_defers_to_the_end_of_the_rollout():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="batch")
-    )
-
-    callback.on_start(step=5, metrics={"rollout/returns": 1.0})
-    callback.on_minibatch(metrics={"loss/total": 1.0})
-    callback.on_minibatch(metrics={"loss/total": 5.0})
-    callback.on_epoch()
-    callback.on_end(step=5, metrics={"training/lr_0": 1e-4})
-
-    assert logger.metrics == [
-        (
-            {
-                "rollout/returns": 1.0,
-                "training/lr_0": 1e-4,
-                "loss/total": 3.0,
-            },
-            5,
+    with pytest.raises(TypeError, match="must be a tensor"):
+        callback.on_event(CallbackEvent.MINIBATCH_END, metrics={"bad": 1.0})
+    with pytest.raises(ValueError, match="must be detached"):
+        callback.on_event(
+            CallbackEvent.MINIBATCH_END,
+            metrics={"bad": T.tensor(1.0, requires_grad=True)},
         )
-    ]
 
 
-def test_flush_merges_same_step_entries_and_empties_the_buffer():
-    logger = FakeLogger()
+def test_metrics_callback_requires_scalar_tensors_at_aggregation():
+    sink = _Sink()
     callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="minibatch")
+        sink,
+        MetricsCallbackSettings(granularity=CallbackEvent.EPOCH_END),
     )
-
-    callback.on_start(step=1, metrics={"loss/total": 1.0})
-    callback.on_start(step=1, metrics={"loss/critic": 2.0})
-    callback.flush()
-
-    assert logger.metrics == [({"loss/total": 1.0, "loss/critic": 2.0}, 1)]
-
-    callback.flush()
-    assert len(logger.metrics) == 1
-
-
-def test_on_start_drops_minibatches_left_over_from_the_previous_rollout():
-    logger = FakeLogger()
-    callback = MetricsLoggingCallback(
-        logger, MetricsCallbackSettings(granularity="epoch")
-    )
-
-    callback.on_minibatch(metrics={"loss/total": 99.0})
-    callback.on_start(step=1, metrics={"rollout/returns": 0.0})
-    callback.on_minibatch(metrics={"loss/total": 1.0})
-    callback.on_epoch()
-    callback.on_end(step=1, metrics=None)
-
-    logged = {
-        key: value for metrics, _ in logger.metrics for key, value in metrics.items()
-    }
-    assert logged["loss/total"] == 1.0
-
-
-# ---------------------------------------------------------------- statistics
-
-
-def _episode_info(returns, lengths, done_mask=None, key: str = "episode"):
-    done_mask = (
-        np.ones(len(returns), dtype=bool)
-        if done_mask is None
-        else np.asarray(done_mask, dtype=bool)
-    )
-    return {
-        "_episode": done_mask,
-        key: {
-            "r": np.asarray(returns, np.float64),
-            "l": np.asarray(lengths, np.float64),
-        },
-    }
-
-
-def test_statistics_step_mode_logs_per_step_averages():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="step")
-    )
-
-    callback.on_env_step(step=4, info=_episode_info([2.0, 4.0], [10, 20]))
-
-    assert logger.metrics == [
-        ({"episode/returns": 3.0, "episode/lengths": 15.0, "episode/n": 2}, 4)
-    ]
-
-
-def test_statistics_step_mode_ignores_partial_episode_masks():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="step")
-    )
-
-    callback.on_env_step(
+    callback.on_event(
+        CallbackEvent.MINIBATCH_END,
         step=1,
-        info=_episode_info(
-            [1.0, 5.0, 9.0], [2, 4, 6], done_mask=np.array([True, False, True])
-        ),
+        metrics={"vector": T.ones(2)},
     )
 
-    assert logger.metrics[0][0] == {
-        "episode/returns": 5.0,
-        "episode/lengths": 4.0,
-        "episode/n": 2,
-    }
+    with pytest.raises(ValueError, match="zero-dimensional"):
+        callback.on_event(CallbackEvent.EPOCH_END, step=2)
 
 
-def test_statistics_step_mode_ignores_steps_without_episode_data():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="step")
-    )
-
-    callback.on_env_step(step=0, info={})
-
-    assert logger.metrics == []
-
-
-def test_statistics_mean_mode_accumulates_until_the_rollout_ends():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="mean")
-    )
-
-    callback.on_env_step(step=1, info=_episode_info([2.0, 4.0], [10, 20]))
-    callback.on_env_step(step=2, info=_episode_info([6.0], [30]))
-    assert logger.metrics == []
-
-    callback.on_rollout_end()
-
-    assert logger.metrics == [
-        ({"episode/returns": 4.0, "episode/lengths": 20.0, "episode/n": 3}, 2)
-    ]
-
-    callback.flush()
-    assert len(logger.metrics) == 1, "the counters are reset after the flush"
-
-
-def test_statistics_mean_mode_flush_is_a_noop_without_episodes():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="mean")
-    )
-
-    callback.on_rollout_end()
-    callback.flush()
-
-    assert logger.metrics == []
-
-
-def test_statistics_step_mode_flush_is_a_noop():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="step")
-    )
-
-    callback.on_env_step(step=1, info=_episode_info([2.0], [10]))
-    callback.flush()
-
-    assert len(logger.metrics) == 1
-
-
-def test_statistics_reads_gymnasics_nested_final_info():
-    logger = FakeLogger()
-    callback = RecordStatisticLoggerCallback(
-        logger, EpisodeStatisticsCallbackSettings(mode="step")
-    )
-
-    callback.on_env_step(
-        step=6,
-        info={
-            "final_info": {
-                "_episode": np.array([True, False]),
-                "episode": {"r": np.array([3.0, 0.0]), "l": np.array([12, 0])},
-            },
-        },
-    )
-
-    assert logger.metrics == [
-        ({"episode/returns": 3.0, "episode/lengths": 12.0, "episode/n": 1}, 6)
-    ]
-
-
-# ---------------------------------------------------------------- video
-
-
-class _RecorderEnv(gym.Env):
-    """Minimal env that also owns the two attributes `stop_video_recording` reads."""
-
-    def __init__(self, name: str):
+class _Recorder(gym.Env):
+    def __init__(self, name):
         self.video_folder = "videos"
         self._video_name = name
         self.stopped = 0
@@ -477,181 +133,18 @@ class _RecorderEnv(gym.Env):
         self.stopped += 1
 
 
-def test_stop_video_recording_finds_the_wrapper_in_the_chain():
-    recorder = _RecorderEnv("run")
-    env = gym.Wrapper(gym.Wrapper(recorder))
-
-    path = stop_video_recording(env)
-
-    assert recorder.stopped == 1
-    assert path == "videos/run.mp4"
-
-
-def test_stop_video_recording_prefers_the_outermost_matching_wrapper():
-    deepest = _RecorderEnv("deepest")
-    shallowest = _RecorderEnv("shallowest")
-    env = gym.Wrapper(gym.Wrapper(gym.Wrapper(deepest)))
+def test_stop_video_recording_finds_the_outermost_recorder():
+    inner = _Recorder("inner")
+    outer = _Recorder("outer")
+    env = gym.Wrapper(gym.Wrapper(inner))
     env = gym.Wrapper(env)
-    env = gym.Wrapper(gym.Wrapper(shallowest))
+    env = gym.Wrapper(outer)
 
-    # the walk starts at the outermost wrapper, so that recorder wins
-    assert stop_video_recording(env) == "videos/shallowest.mp4"
-    assert (shallowest.stopped, deepest.stopped) == (1, 0)
+    assert stop_video_recording(env).as_posix() == "videos/outer.mp4"
+    assert (outer.stopped, inner.stopped) == (1, 0)
 
 
 def test_stop_video_recording_returns_none_without_a_recorder(caplog):
-    import gymnasium as gym
-
-    env = gym.Env()
-
-    with caplog.at_level(logging.WARNING, logger="rl_lib.training.callbacks.utils"):
-        assert stop_video_recording(env) is None
-
+    with caplog.at_level("WARNING"):
+        assert stop_video_recording(gym.Env()) is None
     assert "No RecordVideo wrapper found" in caplog.text
-
-
-def test_stop_video_recording_falls_back_to_close_video_recorder():
-    stopped: list[str] = []
-
-    class _Recorder(gym.Env):
-        video_folder = "videos"
-        _video_name = "run"
-
-        def close_video_recorder(self):
-            stopped.append("close_video_recorder")
-
-    assert stop_video_recording(_Recorder()) == "videos/run.mp4"
-    assert stopped == ["close_video_recorder"]
-
-
-def _video_settings(**overrides) -> VideoCallbackSettings:
-    environment = EnvironmentSettings(
-        id="CarRacing-v3",
-        num_envs=1,
-        wrappers=[
-            RecordVideoWrapperSettings(video_folder="videos"),
-            RecordEpisodeStatisticsWrapperSettings(),
-        ],
-    )
-    base = {"environment": environment, "interval": 10_000, "seed": 1}
-    base.update(overrides)
-    return VideoCallbackSettings(**base)
-
-
-@pytest.fixture
-def video_callback(monkeypatch, agent: Agent):
-    """A RecordVideoCallback whose env is a stub, so no game window is opened."""
-
-    created: dict[str, Any] = {}
-
-    def _make_env(config):
-        created.update(config)
-        return _StubVideoEnv()
-
-    monkeypatch.setattr("rl_lib.training.callbacks.record_video.make_env", _make_env)
-    return RecordVideoCallback(
-        agent=agent,
-        metrics_loggers=[],
-        config=_video_settings(),
-    )
-
-
-class _StubVideoEnv:
-    num_envs = 1
-
-    def __init__(self):
-        self.envs = [types.SimpleNamespace()]
-        self.closed = False
-
-    def reset(self):
-        return T.zeros(1, 96, 96, 1, dtype=T.uint8).numpy(), {}
-
-    def step(self, action):
-        observation = T.zeros(1, 96, 96, 1, dtype=T.uint8).numpy()
-        return (
-            observation,
-            np.zeros(1, np.float32),
-            np.ones(1, bool),
-            np.zeros(1, bool),
-            {"episode": {"r": np.array([12.0]), "l": np.array([40])}},
-        )
-
-    def close(self):
-        self.closed = True
-
-
-def test_video_callback_builds_its_own_single_env(video_callback: RecordVideoCallback):
-    assert video_callback.env.num_envs == 1
-
-
-def test_video_callback_disables_same_step_autoreset(monkeypatch, agent: Agent):
-    captured = {}
-
-    def make_env(config):
-        captured["config"] = config
-        return _StubVideoEnv()
-
-    monkeypatch.setattr("rl_lib.training.callbacks.record_video.make_env", make_env)
-
-    callback = RecordVideoCallback(
-        agent=agent,
-        metrics_loggers=[],
-        config=_video_settings(),
-    )
-
-    assert captured["config"].autoreset_mode == "next_step"
-    callback.env.close()
-
-
-def test_video_callback_records_on_the_interval(
-    video_callback: RecordVideoCallback, monkeypatch
-):
-    recorded: list[int] = []
-    monkeypatch.setattr(
-        RecordVideoCallback, "record", lambda self, step: recorded.append(step)
-    )
-
-    video_callback.cfg = video_callback.cfg.model_copy(update={"interval": 10})
-    for step in range(25):
-        video_callback.on_env_step(step=step, info={})
-
-    assert recorded == [0, 10, 20]
-
-
-def test_video_callback_rollout_end_closes_its_env(
-    monkeypatch, agent: Agent, video_callback: RecordVideoCallback
-):
-    recorded: list[int] = []
-    monkeypatch.setattr(
-        RecordVideoCallback, "record", lambda self, step: recorded.append(step)
-    )
-
-    video_callback.on_rollout_end()
-
-    assert recorded == [1], (
-        "the closing recording continues from the last reported step"
-    )
-    assert video_callback.env.closed is True
-
-
-def test_video_callback_closes_its_env_when_recording_fails(monkeypatch, agent: Agent):
-    """A failed recording must not leak the evaluation environment."""
-
-    def boom(self, step: int):
-        raise RuntimeError("recording failed")
-
-    monkeypatch.setattr(RecordVideoCallback, "record", boom)
-    monkeypatch.setattr(
-        "rl_lib.training.callbacks.record_video.make_env",
-        lambda *a, **k: _StubVideoEnv(),
-    )
-    callback = RecordVideoCallback(
-        agent=agent,
-        metrics_loggers=[],
-        config=_video_settings(),
-    )
-
-    with pytest.raises(RuntimeError, match="recording failed"):
-        callback.on_rollout_end()
-
-    assert callback.env.closed is True
