@@ -54,11 +54,11 @@ Some of these are not import-only changes. Tests written around the removed mono
 
 ## Phase 4 — Revalidate and refresh documentation
 
-- [ ] Run focused tests after each phase, then the full suite with the same CPU extra:
+- [x] Run focused tests after each phase, then the full suite with the same CPU extra:
   `uv run --extra cpu pytest`
-- [ ] Run the benchmark metric inventory and refresh `docs/metrics.md` if emitted metric names changed.
-- [ ] Update `AGENTS.md`'s “suite is green” status only after the full suite passes; document any remaining strict xfails accurately.
-- [ ] Review the final diff carefully and preserve the pre-existing working-tree changes listed above.
+- [x] Migrate the stale inventory generator to current policy/trainer APIs, run it, and refresh `docs/metrics.md` against the emitted names.
+- [x] Update `AGENTS.md`'s suite status after the full suite passed and document the remaining strict xfail accurately.
+- [x] Review the final diff; the working tree was clean before Phase 4, so there were no pre-existing local changes to preserve.
 
 ## Suggested order
 

@@ -83,13 +83,13 @@ def method_name(self, param1: Type, param2: Type = default) -> ReturnType:
 - The GPU extra installs PyTorch's CUDA 13.0 build and its CUDA dependencies; the CPU extra uses CPU-only wheels.
 - Build the package with `uv build` (produces an sdist and wheel via `uv_build`).
 - Run tests with the same extra as the environment, e.g. `uv run --extra cpu pytest` or `uv run --extra gpu pytest`; run one file with `uv run --extra gpu pytest tests/unit/test_actor.py`. Pytest discovers tests under `tests/` and reads `pytest.toml`.
-- Tests are unit-level only; there is no end-to-end training or environment test suite. The suite is green, with one strict xfail left: `RecordStatisticLoggerCallback` does not read episode stats from `info["final_info"]`, which is where `SAME_STEP` autoreset puts them.
+- Tests include unit coverage and focused integration checks, but no end-to-end training suite. The full CPU suite passes: 255 passed, 1 skipped (CUDA BF16 unavailable), and 1 strict xfail: `test_step_mode_reads_per_environment_final_info_list`. `EpisodeStatisticLoggerCallback` handles an aggregated mapping under `final_info`, but not Gymnasium's per-environment `final_info` list.
 - No CI workflow or configured lint, formatter, or type-check command is present; don't assume one is required.
 
 ## Verifying a change
 - Check `git status` first: the working tree may already be dirty, and a failure you did not cause will otherwise get attributed to your diff. To attribute a failure, re-run it with your changes stashed (`git stash push --include-untracked -- <files>`) before fixing anything.
 - `test_run_config.py::test_sample_yaml_loads_full_current_run_defaults` asserts the sample YAML verbatim, so any deliberate edit to `src/rl_lib/config/*.yaml` breaks it until the expectations move with it.
-- Tests that assert on metric names live in two places: `test_ppo_trainer.py` (per-dim key assertions, the verbosity matrix, the deferred-diagnostics round trip) and `test_verbosity.py` (`CORE_LOSSES`/`DIAGNOSTIC_METRICS`). A new metric usually needs both.
+- Metric-name assertions live in `test_ppo_trainer.py` (per-dim keys, verbosity, deferred diagnostics), `test_verbosity.py` (`CORE_LOSSES`/`DIAGNOSTICS`), and `test_metrics_doc.py` (the generated inventory against `docs/metrics.md`).
 
 ## Implementation map
 - Training flow: `scripts/train.py` wires `make_env` → `Agent`/`Network` + `RolloutBuffer` → `RolloutCollector` → `PPOTrainer`; collector callbacks handle rollout stats/video/params, and trainer callbacks handle minibatch metrics/checkpoints.

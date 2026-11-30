@@ -5,9 +5,9 @@ a diagnostic to the losses never has to touch it. This runs a real update and
 checks every emitted name is documented, which turns that drift into a failing
 test instead of a reader's wrong assumption.
 
-Only trainer-emitted namespaces are checked. The collector-side names
-(`episode/*`, `evaluation/<scope>/*`) come from callbacks that need a live
-environment and are documented by hand.
+Only trainer-emitted names from the inventory are checked. Collector-side names
+(`train/episode/*`, `eval/*`, and `video/episode/*`) come from callbacks that
+need a live environment and are documented by hand.
 """
 
 from importlib import util as importlib_util
@@ -24,14 +24,9 @@ INVENTORY_PATH = (
     / "metric_inventory.py"
 )
 
-# Names the doc intentionally describes by pattern rather than listing verbatim.
-DOCUMENTED_PREFIXES = ("evaluation/", "episode/")
-DOCUMENTED_SUFFIXES = ("lr_{i}",)
-
-# A documented `metrics/name_{i}` row stands in for every concrete expansion of
-# that family: listing all three action dimensions separately would triple the
-# table for no added information.
-_FAMILY_SUFFIX = re.compile(r"_\d+$")
+# A documented indexed family stands in for every concrete expansion; listing
+# all three action dimensions separately would triple the table for no benefit.
+_FAMILY_INDEX = re.compile(r"(?P<separator>[_/])\d+")
 
 
 def _load_inventory_module():
@@ -44,15 +39,24 @@ def _load_inventory_module():
 
 def _documented_names(doc: str) -> set[str]:
     """Every metric name the doc mentions verbatim."""
-    return set(re.findall(r"`([a-z_]+/[a-z_0-9{}_]+)`", doc))
+    return set(
+        re.findall(
+            r"`([a-z_][a-z_0-9{}]*(?:/(?:[a-z_][a-z_0-9{}]*|\{i\}))*)`",
+            doc,
+        )
+    )
 
 
 def _is_documented(name: str, documented: set[str]) -> bool:
     """Whether the doc covers an emitted name, directly or via its family row."""
     if name in documented:
         return True
-    # `metrics/alpha_0` is covered by a documented `metrics/alpha_{i}` row.
-    return _FAMILY_SUFFIX.sub("_{i}", name) in documented
+    # `update/dist/alpha_0` and `.../action_clip_fraction/0` use family rows.
+    family_name = _FAMILY_INDEX.sub(
+        lambda match: f"{match['separator']}{{i}}",
+        name,
+    )
+    return family_name in documented
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +72,7 @@ def documented_names() -> set[str]:
 def test_the_generator_finds_metrics(emitted_names: set[str]):
     """Guards the fixture: an empty capture would make the checks below vacuous."""
     assert emitted_names
-    assert {"loss/total", "metrics/approx_kl", "rollout/returns"} <= emitted_names
+    assert {"total", "update/approx_kl", "rollout/mean_returns"} <= emitted_names
 
 
 def test_every_emitted_metric_is_documented(
@@ -78,8 +82,6 @@ def test_every_emitted_metric_is_documented(
         name
         for name in emitted_names
         if not _is_documented(name, documented_names)
-        and not name.startswith(DOCUMENTED_PREFIXES)
-        and not name.endswith(DOCUMENTED_SUFFIXES)
     }
 
     assert not undocumented, (

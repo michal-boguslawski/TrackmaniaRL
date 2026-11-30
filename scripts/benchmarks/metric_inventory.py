@@ -17,25 +17,29 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from typing import Any
 
 import torch as T
-from rl_lib.agent import Agent
-from rl_lib.networks.factory import Network
 
-from rl_lib.buffers.rollout_buffer import RolloutBuffer, RolloutStep
-from rl_lib.networks.config import (
-    ActorConfig,
-    CNNConfig,
-    ConvLayerConfig,
-    CriticConfig,
-    LinearLayerConfig,
-    NetworkConfig,
-    TemporalConfig,
-)
-from rl_lib.run_config import AgentSettings, RolloutSettings
-from rl_lib.tracking.callbacks.base import Callback
+from rl_lib.buffers.settings.rollout import RolloutSettings
+from rl_lib.networks.actor import Actor
+from rl_lib.networks.critic import VCritic
+from rl_lib.networks.encoder import Encoder
+from rl_lib.networks.settings.actor import ActorSettings
+from rl_lib.networks.settings.cnn import CNNSettings
+from rl_lib.networks.settings.critic import VCriticSettings
+from rl_lib.networks.settings.encoder import EncoderConfig
+from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
+from rl_lib.networks.settings.temporal import TemporalSettings
+from rl_lib.policy.history import History
+from rl_lib.policy.policy import Policy
+from rl_lib.tracking.callbacks.base import Callback, CallbackEvent, CallbackList
+from rl_lib.tracking.verbosity import Verbosity
+from rl_lib.training.ppo.config.optimization import PPOOptimizationSettings
+from rl_lib.training.ppo.config.trainer import PPOTrainerSettings
+from rl_lib.training.ppo.modules import ActorCritic
 from rl_lib.training.ppo.trainer import PPOTrainer
-from rl_lib.training.settings import TrainerSettings
+from rl_lib.training.transitions import Transition
 
 NUM_ENVS = 2
 SIZE = 4
@@ -45,94 +49,118 @@ OBSERVATION_SHAPE = (96, 96, 1)
 
 
 class _MetricCapture(Callback):
-    """Collect the metric names the trainer hands to its callbacks.
-
-    ``MetricsLoggingCallback`` buffers the same values before passing them to a
-    backend, so intercepting here sees the same set without needing one.
-    """
+    """Collect metric names the trainer sends through its callback interface."""
 
     def __init__(self) -> None:
-        self.names: list[str] = []
+        self.names: set[str] = set()
 
-    def _collect(self, metrics: dict[str, float] | None) -> None:
-        if metrics:
-            self.names.extend(metrics)
+    def on_event(self, event: CallbackEvent, **kwargs: Any) -> None:
+        """Collect names from callback events that carry metrics."""
+        metrics = kwargs.get("metrics")
+        if isinstance(metrics, dict):
+            self.names.update(metrics)
 
-    def on_start(self, *args, metrics=None, **kwargs) -> None:
-        self._collect(metrics)
-
-    def on_minibatch(self, *args, metrics=None, **kwargs) -> None:
-        self._collect(metrics)
-
-    def on_epoch(self, *args, metrics=None, **kwargs) -> None:
-        self._collect(metrics)
-
-    def on_end(self, *args, metrics=None, **kwargs) -> None:
-        self._collect(metrics)
+    def flush(self) -> None:
+        """Satisfy the callback interface; metrics are captured synchronously."""
 
 
-def _tiny_network_config() -> NetworkConfig:
-    """Production topology with tiny widths, so the dump stays fast on CPU."""
-    return NetworkConfig(
-        cnn=CNNConfig(
+def _tiny_encoder_config() -> EncoderConfig:
+    """Build the current encoder configuration with small CPU-friendly widths."""
+    return EncoderConfig(
+        cnn=CNNSettings(
             conv_layers=[
-                ConvLayerConfig(out_channels=2, kernel_size=8, stride=4),
-                ConvLayerConfig(out_channels=4, kernel_size=4, stride=2),
-                ConvLayerConfig(out_channels=8, kernel_size=3),
-                ConvLayerConfig(out_channels=8, kernel_size=3, stride=2),
+                ConvLayerSettings(out_channels=4, kernel_size=3, stride=2),
             ],
-            hidden_layers=[LinearLayerConfig(out_dim=8)],
+            adaptive_pool_size=2,
+            hidden_layers=[LinearLayerSettings(out_dim=8)],
             out_dim=8,
         ),
-        temporal=TemporalConfig(out_dim=8),
-        actor=ActorConfig(
-            hidden_layers=[LinearLayerConfig(out_dim=8, activation="gelu")]
-        ),
-        critic=CriticConfig(
-            hidden_layers=[LinearLayerConfig(out_dim=8, activation="gelu")]
-        ),
+        temporal=TemporalSettings(out_dim=8),
+        stack_size=STACK_SIZE,
     )
 
 
-def _collect_rollout(agent: Agent) -> dict[str, T.Tensor]:
-    """Drive a few steps through the agent so stored log-probs and values are the
-    ones the update path has to reproduce."""
-    buffer = RolloutBuffer(RolloutSettings(buffer_size=SIZE), stack_size=STACK_SIZE)
-    done = T.zeros(NUM_ENVS, dtype=T.bool)
-    for _ in range(SIZE):
-        state = T.randint(0, 256, (NUM_ENVS, *OBSERVATION_SHAPE), dtype=T.uint8)
-        action, log_probs, value = agent.act(state, done)
-        buffer.add(
-            RolloutStep(
-                observation=state,
-                action=action,
-                critic_value=value,
-                old_log_probs=log_probs,
-                reward=T.rand(NUM_ENVS),
-                terminated=T.zeros(NUM_ENVS, dtype=T.bool),
-                truncated=T.zeros(NUM_ENVS, dtype=T.bool),
-                truncated_value=T.zeros(NUM_ENVS),
-            )
+def _build_policy_and_modules() -> tuple[Policy, ActorCritic]:
+    """Build a compact policy and its trainable actor-critic modules."""
+    encoder = Encoder(
+        observation_dim=OBSERVATION_SHAPE[-1],
+        config=_tiny_encoder_config(),
+    )
+    actor = Actor(
+        action_dim=ACTION_DIM,
+        in_dim=encoder.out_dim,
+        settings=ActorSettings(
+            hidden_layers=[LinearLayerSettings(out_dim=8, activation="gelu")]
+        ),
+        action_low=[-1.0, 0.0, 0.0],
+        action_high=[1.0, 1.0, 1.0],
+    )
+    critic = VCritic(
+        in_dim=encoder.out_dim,
+        settings=VCriticSettings(
+            hidden_layers=[LinearLayerSettings(out_dim=8, activation="gelu")]
+        ),
+    )
+    modules = ActorCritic(encoder=encoder, actor=actor, critic=critic)
+    policy = Policy(
+        encoder=encoder,
+        actor=actor,
+        history=History(STACK_SIZE),
+    )
+    return policy, modules
+
+
+def _run_tiny_update(policy: Policy, trainer: PPOTrainer) -> None:
+    """Collect one short rollout and perform one PPO update."""
+    policy.reset()
+    for step in range(SIZE):
+        observation = T.randint(
+            0,
+            256,
+            (NUM_ENVS, *OBSERVATION_SHAPE),
+            dtype=T.uint8,
         )
-    return buffer.get()
+        done = T.zeros(NUM_ENVS, dtype=T.bool)
+        action, extras = policy.act(observation, done)
+        transition = Transition(
+            obs=observation,
+            action=action,
+            reward=T.rand(NUM_ENVS),
+            terminated=done,
+            truncated=done,
+            next_obs=observation,
+            extras=extras,
+            info={},
+        )
+        trainer.observe(transition)
+        trainer.maybe_update(step + 1)
 
 
 def emitted_metric_names() -> list[str]:
     """Return every metric name a full PPO update sends to a backend."""
     T.manual_seed(0)
-    network = Network(
-        observation_dim=OBSERVATION_SHAPE[-1],
-        action_dim=ACTION_DIM,
-        stack_size=STACK_SIZE,
-        config=_tiny_network_config(),
-    )
-    agent = Agent(
-        network=network, device="cpu", config=AgentSettings(stack_size=STACK_SIZE)
-    )
+    policy, modules = _build_policy_and_modules()
     capture = _MetricCapture()
-    trainer = PPOTrainer(agent, TrainerSettings(), callbacks=[capture], verbosity=2)
-    trainer.train(_collect_rollout(agent), epochs=1, minibatch_size=2, training_step=0)
-    return sorted(set(capture.names))
+    trainer = PPOTrainer(
+        modules=modules,
+        config=PPOTrainerSettings(
+            optimizer={
+                "learning_rates": {
+                    "cnn_lr": 1e-4,
+                    "sequence_encoder_lr": 1e-4,
+                    "actor_lr": 1e-4,
+                    "critic_lr": 1e-4,
+                }
+            },
+            optimization=PPOOptimizationSettings(minibatch_size=2, epochs=1),
+            rollout=RolloutSettings(steps_per_env=SIZE),
+        ),
+        total_steps=SIZE * NUM_ENVS,
+        callbacks=CallbackList([capture]),
+        verbosity=Verbosity.ALL,
+    )
+    _run_tiny_update(policy, trainer)
+    return sorted(capture.names)
 
 
 def group_by_prefix(names: list[str]) -> dict[str, list[str]]:
