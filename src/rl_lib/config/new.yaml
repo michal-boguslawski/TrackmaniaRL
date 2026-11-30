@@ -1,5 +1,5 @@
 run:
-  total_steps: 1_000_000
+  total_steps: 250_000
   seed: 42
   device: cuda
   log_level: DEBUG
@@ -36,7 +36,7 @@ algorithm:
     encoder:
       stack_size: 4
     actor:
-      concentration_offset: [1., 0.5]
+      concentration_offset: 1.
     critic: {}
 
   trainer:
@@ -53,7 +53,7 @@ algorithm:
         critic_beta: 0.5
 
       entropy:
-        coefficient: 0.05
+        coefficient: 0.02
         decay: 0.99999
         min_coefficient:  0.001
 

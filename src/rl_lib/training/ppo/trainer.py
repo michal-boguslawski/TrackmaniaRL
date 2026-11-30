@@ -97,6 +97,11 @@ class PPOTrainer:
     def observe(self, t: Transition) -> None:
         with T.no_grad():
             value = self.modules.critic(t.extras["temporal"])
+            truncated_value = T.zeros_like(value)
+            if "final_temporal" in t.extras:
+                truncated_value[t.truncated] = self.modules.critic(
+                    t.extras["final_temporal"]
+                )
         self.rollout_buffer.add(
             RolloutStep(
                 observation=t.obs,
@@ -106,6 +111,9 @@ class PPOTrainer:
                 terminated=t.terminated,
                 truncated=t.truncated,
                 critic_value=value,
+                truncated_value=truncated_value
+                if truncated_value is not None
+                else T.zeros_like(value),
             )
         )
 

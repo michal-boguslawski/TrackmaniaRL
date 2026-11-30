@@ -187,7 +187,7 @@ class MLflowMetricsSink(MetricsSink):
     ) -> None:
         """Log evaluation results as a JSON artifact."""
         self._ensure_open()
-        self._client.log_dict(
+        self._client.log_table(
             self.run_id,
             results,
             normalize_artifact_path(artifact_path),

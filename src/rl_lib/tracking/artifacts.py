@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-STEP_DIGITS = 3
+STEP_DIGITS = 7
 _STEP_SEGMENT = re.compile(r"^(step_)(\d+)$")
 
 

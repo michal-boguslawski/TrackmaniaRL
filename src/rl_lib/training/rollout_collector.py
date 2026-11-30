@@ -5,6 +5,7 @@ the rollout buffer, and the PPO trainer. Manages callbacks for logging,
 video recording, and checkpointing at the rollout level.
 """
 
+import numpy as np
 import torch as T
 from gymnasium.vector import VectorEnv
 from tqdm import tqdm
@@ -104,14 +105,33 @@ class RolloutCollector:
             )
             self.trainer.observe(transition)
 
-            if "final_obs" in info:
-                final_observations = info.get(
-                    "final_obs", info.get("final_observation")
-                )
-                if final_observations is None:
+            if truncated.any():
+                final_observations = info.get("final_obs")
+                final_obs_mask = info.get("_final_obs")
+
+                if final_observations is None or final_obs_mask is None:
                     raise RuntimeError(
                         "Vector environment truncated an episode without providing its final observation"
                     )
+
+                truncated_indices = truncated.nonzero(as_tuple=True)[0]
+
+                final_obs_mask = T.as_tensor(final_obs_mask, device=state.device)
+
+                if not T.all(final_obs_mask[truncated_indices]):
+                    raise RuntimeError(
+                        "Missing final observation for a truncated environment"
+                    )
+
+                final_t = T.as_tensor(
+                    np.stack(final_observations[truncated_indices.cpu().numpy()]),
+                    device=state.device,
+                )
+
+                extras["final_temporal"] = self.policy.encode_successor(
+                    final_t,
+                    truncated_indices,
+                )
 
             state = transition.next_obs
             self._on_env_step(step=i, info=info, policy=self.policy)

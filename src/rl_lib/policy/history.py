@@ -10,14 +10,26 @@ class History:
         self.feature_window: deque[T.Tensor] = deque(maxlen=max_length)
         self.done_window: deque[T.Tensor] = deque(maxlen=max_length)
 
-    def push(self, feature: T.Tensor, done: T.Tensor) -> None:
-        self.feature_window.append(feature)
-        self.done_window.append(done)
-
     def _pad_window(self, window: deque[T.Tensor], default: T.Tensor) -> T.Tensor:
         """Pad the window to max_length with default values."""
         padded_window = (self.max_length - len(window)) * [default] + list(window)
         return T.stack(padded_window, dim=1)
+
+    def push(self, feature: T.Tensor, done: T.Tensor) -> None:
+        self.feature_window.append(feature)
+        self.done_window.append(done)
+
+    def select(self, indices: T.Tensor) -> Self:
+        new_history = History(self.max_length)
+
+        new_history.feature_window.extend(
+            feature[indices].clone() for feature in self.feature_window
+        )
+        new_history.done_window.extend(
+            done[indices].clone() for done in self.done_window
+        )
+
+        return new_history
 
     def peek(self) -> tuple[T.Tensor, T.Tensor]:
         return (

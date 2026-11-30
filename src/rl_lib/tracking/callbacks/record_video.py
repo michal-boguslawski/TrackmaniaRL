@@ -5,6 +5,7 @@ environment, logs the video as an artifact, and logs episode metrics.
 """
 
 from logging import getLogger
+from pathlib import Path
 
 import torch as T
 
@@ -75,7 +76,7 @@ class RecordVideoCallback(Callback):
             device=device,
         )
 
-    def record(self, policy: Policy) -> dict[str, float]:
+    def record(self, policy: Policy) -> tuple[dict[str, float], Path | None]:
         """Run one episode, capture video, log metrics and video artifact.
 
         Args:
@@ -102,7 +103,7 @@ class RecordVideoCallback(Callback):
         #         lgr.log_artifact(video_path, artifact_path=artifact_path)
         #         for lgr in self._loggers
         #     ]
-        return prepare_mean_stats_from_results(results, "video/episode")
+        return prepare_mean_stats_from_results(results, "video/episode"), video_path
 
     def on_event(
         self, event: CallbackEvent, step: int, policy: Policy | None = None, **kwargs
@@ -112,8 +113,9 @@ class RecordVideoCallback(Callback):
         ) or event is CallbackEvent.ROLLOUT_END:
             if policy is None:
                 raise TypeError("Missing policy")
-            metrics = self.record(policy)
+            metrics, video_path = self.record(policy)
             self._logger.log_metrics(metrics, step)
+            self._logger.log_artifact(video_path, "videos")
         if event is CallbackEvent.ROLLOUT_END:
             self._env.close()
 

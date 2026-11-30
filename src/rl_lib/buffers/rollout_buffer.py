@@ -6,7 +6,7 @@ flags (marking step *end*) and returned dones (marking frame *start* of new
 episode) to align with Agent's temporal masking convention.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import torch as T
 
@@ -34,6 +34,7 @@ class RolloutStep:
     reward: T.Tensor
     terminated: T.Tensor
     truncated: T.Tensor
+    truncated_value: T.Tensor
     critic_value: T.Tensor | None = None
 
 
@@ -50,6 +51,8 @@ class RolloutBuffer:
     so they mean "this frame is the first of a new episode" — the convention
     Agent._get_mask_window uses while collecting.
     """
+
+    windowed_keys = ("observation", "terminated", "truncated")
 
     def __init__(
         self,
@@ -81,21 +84,12 @@ class RolloutBuffer:
 
     def _allocate_storage(self, step: RolloutStep) -> None:
         """Allocate all rollout tensors from the first step's tensor metadata."""
-        values = {
-            "observation": step.observation,
-            "action": step.action,
-            "critic_value": step.critic_value,
-            "old_log_probs": step.old_log_probs,
-            "reward": step.reward,
-            "terminated": step.terminated,
-            "truncated": step.truncated,
-        }
+        values = {field.name: getattr(step, field.name) for field in fields(step)}
         window_capacity = self.size + self._stack_size - 1
-        window_fields = {"observation", "terminated", "truncated"}
         self._buffer = {
             key: value.new_empty(
                 (
-                    window_capacity if key in window_fields else self.size,
+                    window_capacity if key in self.windowed_keys else self.size,
                     *value.shape,
                 )
             )
@@ -157,28 +151,16 @@ class RolloutBuffer:
         if not self._buffer:
             self._allocate_storage(step)
 
-        values = {
-            "observation": step.observation,
-            "action": step.action,
-            "critic_value": step.critic_value,
-            "old_log_probs": step.old_log_probs,
-            "reward": step.reward,
-            "terminated": step.terminated,
-            "truncated": step.truncated,
-        }
+        values = {field.name: getattr(step, field.name) for field in fields(step)}
 
         if self._window_count == 0:
             for _ in range(self._stack_size - 1):
                 self._append_window_values(values)
 
         self._append_window_values(values)
-        for key in (
-            "action",
-            "critic_value",
-            "old_log_probs",
-            "reward",
-        ):
-            self._write(key, values[key], self._transition_index)
+        for key, item in values.items():
+            if key not in self.windowed_keys:
+                self._write(key, item, self._transition_index)
 
         self._transition_index = (self._transition_index + 1) % self.size
         self._transition_count = min(self._transition_count + 1, self.size)
@@ -193,6 +175,7 @@ class RolloutBuffer:
         truncated: T.Tensor,
         gamma: float,
         gae_lambda: float,
+        truncated_value: T.Tensor | None = None,
     ) -> tuple[T.Tensor, T.Tensor]:
         """Compute GAE returns and advantages.
 
@@ -211,6 +194,8 @@ class RolloutBuffer:
         """
         dones = T.logical_or(terminated, truncated)
         next_value = critic_value[:, 1:]
+        if truncated_value is not None:
+            next_value = T.where(truncated, truncated_value, next_value)
         delta = (
             reward
             + gamma * next_value * T.logical_not(terminated)
@@ -264,9 +249,7 @@ class RolloutBuffer:
         if not self._buffer:
             raise ValueError("cannot compute a batch from an empty rollout buffer")
         buffer = {
-            key: self._ordered(
-                key, windowed=key in {"observation", "terminated", "truncated"}
-            )
+            key: self._ordered(key, windowed=key in self.windowed_keys)
             for key in self._buffer
         }
         returns, advantages = self.compute_returns_and_advantages(
@@ -276,6 +259,7 @@ class RolloutBuffer:
             buffer["truncated"][:, (self._stack_size - 1) : -1],
             gamma,
             gae_lambda,
+            buffer["truncated_value"][:, :-1],
         )
         episode_ends = T.logical_or(buffer["terminated"], buffer["truncated"])
         # `dones` has to answer "is this frame the first of a new episode", the

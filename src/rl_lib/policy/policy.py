@@ -24,6 +24,31 @@ class Policy:
         )
         return temporal
 
+    def encode_successor(
+        self,
+        final_obs: T.Tensor,
+        truncated_indices: T.Tensor,
+    ) -> T.Tensor:
+        history = self._history.select(truncated_indices)
+
+        features = self._encoder.frame_features(final_obs)
+
+        history.push(
+            features,
+            T.zeros(
+                features.shape[0],
+                dtype=T.bool,
+                device=features.device,
+            ),
+        )
+
+        windowed_features, windowed_done = history.peek()
+
+        return self._encoder.aggregate(
+            windowed_features,
+            episode_mask(windowed_done),
+        )
+
     def eval(self) -> None:
         self._encoder.eval()
         self._actor.eval()
