@@ -47,10 +47,10 @@ Some of these are not import-only changes. Tests written around the removed mono
 
 ## Phase 3 — Confirm intended contracts, then update tests or source
 
-- [ ] **Artifact path formatting:** `STEP_DIGITS` is 7 in `src/rl_lib/tracking/artifacts.py`, while tests expect three-digit padding. Confirm the intended width for long runs; if seven is intentional, update expected values and test names/docstrings.
-- [ ] **Logging setup signature:** tests call `setup_logging` without the required `logs_filepath` argument or pass arguments in the old order. Update them to the current signature and retain coverage for explicit/environment-derived session IDs, directory creation, queue startup, and fallback behavior.
-- [ ] **Autoreset/environment settings:** integration tests pass `skip=1` directly to `EnvironmentSettings`, where it is now rejected. Configure frame skipping through the current wrapper settings, then verify the SAME_STEP autoreset behavior against the intended environment contract.
-- [ ] **Tracking lifecycle assertions:** once fixtures import again, check whether failure/close-order expectations still match the current logger lifecycle rather than weakening them to make tests pass.
+- [x] **Artifact path formatting:** confirmed the seven-digit width in `STEP_DIGITS` is intentional for long-run lexical sorting; updated expected values and test names/docstrings.
+- [x] **Logging setup signature:** verified tests use the current `logs_filepath` argument and order; retained explicit/environment-derived session ID, directory creation, and queue coverage, and repaired/tested the missing-config fallback.
+- [x] **Autoreset/environment settings:** configured frame skipping through `MaxAndSkipWrapperSettings` and verified SAME_STEP behavior through the underlying vector environment beneath `NumpyToTorch`.
+- [x] **Tracking lifecycle assertions:** confirmed the current close order and failure/close-status assertions pass without weakening them.
 
 ## Phase 4 — Revalidate and refresh documentation
 

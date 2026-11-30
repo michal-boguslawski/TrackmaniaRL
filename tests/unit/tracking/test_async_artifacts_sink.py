@@ -215,9 +215,13 @@ def test_mlflow_artifact_methods_use_explicit_run_id_and_normalized_paths(
     sink.log_artifact(str(local_file), artifact_path="videos/step_4")
     sink.log_evaluation({"return": 2.0}, artifact_path="evaluation/final.json")
 
-    assert calls[0][:3] == ("artifact", "captured-run", "checkpoints/step_004")
+    assert calls[0][:3] == (
+        "artifact",
+        "captured-run",
+        "checkpoints/step_0000004",
+    )
     T.testing.assert_close(calls[0][3]["weight"], T.tensor([3.0]))
-    assert calls[1][:3] == ("file", "captured-run", "videos/step_004")
+    assert calls[1][:3] == ("file", "captured-run", "videos/step_0000004")
     assert calls[2] == (
         "table",
         "captured-run",

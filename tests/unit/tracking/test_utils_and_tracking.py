@@ -183,6 +183,29 @@ def test_setup_logging_creates_the_log_directory(
     shutdown_logging()
 
 
+def test_setup_logging_falls_back_when_config_file_is_missing(
+    restore_logging, tmp_path
+):
+    root = logging.getLogger()
+    root.handlers.clear()
+    missing_config = tmp_path / "missing.yaml"
+
+    setup_logging(
+        "fallback-run",
+        tmp_path / "logs" / "app.log",
+        config_path=missing_config,
+        default_level=logging.WARNING,
+    )
+
+    assert root.level == logging.WARNING
+    assert root.handlers
+    assert logging.getLogRecordFactory()(
+        "n", logging.INFO, "p", 1, "m", None, None
+    ).session_id == "fallback-run"
+    assert not (tmp_path / "logs" / "app.log").exists()
+    shutdown_logging()
+
+
 def test_setup_logging_starts_the_queue_listener(
     restore_logging, logging_config, tmp_path
 ):

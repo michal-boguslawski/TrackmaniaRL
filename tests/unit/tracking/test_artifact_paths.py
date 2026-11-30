@@ -1,4 +1,4 @@
-"""Unit coverage for zero-padded step names in artifact paths.
+"""Unit coverage for seven-digit zero-padded step names in artifact paths.
 
 Checkpoint and video artifacts are named after the step that produced them.
 Padding to a fixed width keeps them in step order for anything that sorts
@@ -20,9 +20,16 @@ from rl_lib.tracking.artifacts import (
 
 @pytest.mark.parametrize(
     ("step", "expected"),
-    [(0, "000"), (7, "007"), (42, "042"), (200, "200"), (1234, "1234")],
+    [
+        (0, "0000000"),
+        (7, "0000007"),
+        (42, "0000042"),
+        (200, "0000200"),
+        (1234, "0001234"),
+        (12345678, "12345678"),
+    ],
 )
-def test_format_step_pads_to_three_digits_without_truncating(step, expected):
+def test_format_step_pads_to_seven_digits_without_truncating(step, expected):
     assert format_step(step) == expected
 
 
@@ -38,9 +45,9 @@ def test_format_step_requires_a_positive_width():
 @pytest.mark.parametrize(
     ("directory", "step", "expected"),
     [
-        ("checkpoints", 3, "checkpoints/step_003"),
-        ("checkpoints", 1000, "checkpoints/step_1000"),
-        ("videos/", 0, "videos/step_000"),
+        ("checkpoints", 3, "checkpoints/step_0000003"),
+        ("checkpoints", 1000, "checkpoints/step_0001000"),
+        ("videos/", 0, "videos/step_0000000"),
     ],
 )
 def test_step_artifact_path_names_the_step_last(directory, step, expected):
@@ -53,11 +60,11 @@ def test_step_artifact_path_names_the_step_last(directory, step, expected):
 @pytest.mark.parametrize(
     ("artifact_path", "expected"),
     [
-        ("checkpoints/step_3", "checkpoints/step_003"),
-        ("videos/step_0", "videos/step_000"),
-        ("checkpoints/step_1234", "checkpoints/step_1234"),
-        ("checkpoints/step_003", "checkpoints/step_003"),
-        ("checkpoints/step_1/nested", "checkpoints/step_001/nested"),
+        ("checkpoints/step_3", "checkpoints/step_0000003"),
+        ("videos/step_0", "videos/step_0000000"),
+        ("checkpoints/step_1234", "checkpoints/step_0001234"),
+        ("checkpoints/step_003", "checkpoints/step_0000003"),
+        ("checkpoints/step_1/nested", "checkpoints/step_0000001/nested"),
     ],
 )
 def test_normalize_artifact_path_pads_every_step_segment(artifact_path, expected):

@@ -4,9 +4,11 @@ from importlib import import_module
 
 import gymnasium as gym
 import numpy as np
+import torch as T
 from gymnasium import spaces
 from gymnasium.vector import AutoresetMode
 
+from rl_lib.envs.settings.wrappers import MaxAndSkipWrapperSettings
 from rl_lib.run_config import EnvironmentSettings
 
 
@@ -29,12 +31,18 @@ def test_same_step_autoreset_does_not_emit_reset_only_steps():
         gym.register(test_env_id, entry_point=OneStepEnv, max_episode_steps=1)
 
     make_env = import_module("rl_lib.envs.make_env").make_env
-    env = make_env(EnvironmentSettings(
-        id=test_env_id, num_envs=1, vectorization_mode="sync", normalize_rewards=False, wrappers=[]
-    ))
+    env = make_env(
+        EnvironmentSettings(
+            id=test_env_id,
+            num_envs=1,
+            vectorization_mode="sync",
+            normalize_rewards=False,
+            wrappers=[],
+        )
+    )
 
     try:
-        assert env.autoreset_mode is AutoresetMode.SAME_STEP
+        assert env.env.autoreset_mode is AutoresetMode.SAME_STEP
         observation, _ = env.reset()
 
         # Every call executes an action and yields its reward, including the
@@ -54,21 +62,27 @@ def test_same_step_autoreset_does_not_emit_reset_only_steps():
 
 def test_car_racing_vector_env_resets_and_steps():
     make_env = import_module("rl_lib.envs.make_env").make_env
-    env = make_env(EnvironmentSettings(
-        id="CarRacing-v3", num_envs=1, vectorization_mode="sync", skip=1, normalize_rewards=False, wrappers=[]
-    ))
+    env = make_env(
+        EnvironmentSettings(
+            id="CarRacing-v3",
+            num_envs=1,
+            vectorization_mode="sync",
+            normalize_rewards=False,
+            wrappers=[MaxAndSkipWrapperSettings(skip=2)],
+        )
+    )
 
     try:
-        assert env.autoreset_mode is AutoresetMode.SAME_STEP
+        assert env.env.autoreset_mode is AutoresetMode.SAME_STEP
         observation, _ = env.reset(seed=7)
         assert observation.shape == (1, 96, 96, 3)
-        assert observation.dtype == np.uint8
+        assert observation.dtype == T.uint8
 
         next_observation, reward, terminated, truncated, _ = env.step(
             np.array([[0.0, 0.0, 0.0]], dtype=np.float32)
         )
         assert next_observation.shape == observation.shape
-        assert np.isfinite(reward).all()
+        assert T.isfinite(reward).all()
         assert terminated.shape == truncated.shape == (1,)
     finally:
         env.close()

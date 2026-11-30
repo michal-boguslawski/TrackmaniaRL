@@ -87,6 +87,7 @@ def setup_logging(
         logging.getLogger(__name__).warning(
             "Logging config '%s' not found, falling back to basicConfig.", config_path
         )
+        return
 
     with config_path.open("rt") as f:
         config = yaml.safe_load(f)
