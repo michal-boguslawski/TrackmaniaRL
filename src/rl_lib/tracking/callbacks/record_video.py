@@ -8,6 +8,7 @@ from logging import getLogger
 from pathlib import Path
 
 import torch as T
+from gymnasium.vector import AutoresetMode
 
 from rl_lib.envs.eval_env import eval_env_settings
 from rl_lib.envs.make_env import make_env
@@ -17,7 +18,6 @@ from rl_lib.evaluation.inference import run_inference
 from rl_lib.evaluation.utils import prepare_mean_stats_from_results
 from rl_lib.paths import RunPaths
 from rl_lib.policy.policy import Policy
-from rl_lib.tracking.artifacts import step_artifact_path
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
 from rl_lib.tracking.callbacks.utils import stop_video_recording
 from rl_lib.tracking.config.callbacks.record_video import RecordVideoCallbackSettings
@@ -72,6 +72,7 @@ class RecordVideoCallback(Callback):
                     video_folder=str(run_paths.video_dir),
                     episode_trigger=lambda _: True,
                 ),
+                autoreset_mode=AutoresetMode.NEXT_STEP,
             ),
             device=device,
         )
@@ -95,14 +96,6 @@ class RecordVideoCallback(Callback):
 
         logger.debug(f"Video saved in {video_path}")
 
-        # log_evaluation_results(results, self._loggers, step=step, scope="video")
-
-        # if video_path:
-        #     artifact_path = step_artifact_path("videos", self._step)
-        #     [
-        #         lgr.log_artifact(video_path, artifact_path=artifact_path)
-        #         for lgr in self._loggers
-        #     ]
         return prepare_mean_stats_from_results(results, "video/episode"), video_path
 
     def on_event(

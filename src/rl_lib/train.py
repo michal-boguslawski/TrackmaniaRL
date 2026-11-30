@@ -69,20 +69,20 @@ def run_training(
     session_id = resolve_session_id()
     run_paths = RunPaths(
         Path(config.run.logs_root),
-        session_id,
+        session_id=config.tracking.run_name or session_id,
         experiment=config.tracking.experiment_name or config.environment.id,
         algorithm=config.algorithm.name,
     )
     (
         setup_logging(
-            session_id,
+            run_paths.session_id,
             run_paths.log_file,
             config.run.log_config,
             default_level=level,
         )
         if config.run.log_config
         else setup_logging(
-            session_id,
+            run_paths.session_id,
             run_paths.log_file,
             default_level=level,
         )
@@ -107,9 +107,7 @@ def run_training(
                 run_paths=run_paths,
             )
         )
-        env = stack.enter_context(
-            closing(make_env(config.environment, device=device))
-        )
+        env = stack.enter_context(closing(make_env(config.environment, device=device)))
         build_ctx = BuildContext(
             config=config,
             device=device,

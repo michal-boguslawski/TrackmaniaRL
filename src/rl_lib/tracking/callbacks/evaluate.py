@@ -75,8 +75,14 @@ class EvaluationCallback(Callback):
             device=device,
         )
 
-    def _evaluate(self, policy: Policy, episodes: int) -> list[EpisodeResult]:
-        """Run evaluation episodes and log results."""
+    def _evaluate(
+        self,
+        policy: Policy,
+        episodes: int,
+        *,
+        deterministic: bool = True,
+    ) -> list[EpisodeResult]:
+        """Run evaluation episodes with deterministic or sampled actions."""
 
         logger.debug(f"Start evaluation on {self.cfg.on_event}")
         results = run_inference(
@@ -85,22 +91,42 @@ class EvaluationCallback(Callback):
             episodes=episodes,
             seed=self.run_seed,
             device=self.device,
+            deterministic=deterministic,
         )
         return results
 
     def on_event(
         self, event: CallbackEvent, step: int, policy: Policy | None = None, **kwargs
     ) -> None:
-        if event is self.cfg.on_event and step % self.cfg.interval == 0:
-            results = self._evaluate(policy, self.cfg.episodes)
-            metrics = prepare_mean_stats_from_results(results, "eval/episode")
-            self._logger.log_metrics(metrics, step)
+        if event is self.cfg.on_event:
+            if step % self.cfg.interval == 0:
+                results = self._evaluate(policy, self.cfg.episodes)
+                metrics = prepare_mean_stats_from_results(results, "eval/episode")
+                self._logger.log_metrics(metrics, step)
 
-        if event is CallbackEvent.ROLLOUT_END:
-            results = self._evaluate(policy, self.cfg.episodes)
-            summary = prepare_results_summary(results, "eval/final")
-            self._logger.log_evaluation(summary)
-            self._logger.log_metrics(summary["summary"])
+            elif event is CallbackEvent.ROLLOUT_END:
+                results = self._evaluate(policy, self.cfg.episodes)
+                summary = prepare_results_summary(results, "eval/final")
+                self._logger.log_evaluation(summary)
+                self._logger.log_metrics(summary["summary"], step)
+
+            if self.cfg.stochastic_diagnostic and (
+                step % self.cfg.interval == 0 or event is CallbackEvent.ROLLOUT_END
+            ):
+                diagnostic_results = self._evaluate(
+                    policy,
+                    self.cfg.episodes,
+                    deterministic=False,
+                )
+                diagnostic = prepare_results_summary(
+                    diagnostic_results,
+                    "eval/diagnostic/stochastic",
+                )
+                self._logger.log_evaluation(
+                    diagnostic,
+                    artifact_path="evaluation/stochastic_diagnostic.json",
+                )
+                self._logger.log_metrics(diagnostic["summary"], step)
 
     def flush(self, *args, **kwargs) -> None:
         pass

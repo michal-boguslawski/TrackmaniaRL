@@ -1,5 +1,5 @@
 run:
-  total_steps: 250_000
+  total_steps: 1_000_000
   seed: 42
   device: cuda
   log_level: DEBUG
@@ -41,7 +41,7 @@ algorithm:
 
   trainer:
     kl:
-      target_kl: 0.015
+      target_kl: 0.03
 
     loss:
       actor_loss_cfg:
@@ -53,21 +53,21 @@ algorithm:
         critic_beta: 0.5
 
       entropy:
-        coefficient: 0.02
+        coefficient: 1e-4
         decay: 0.99999
         min_coefficient:  0.001
 
     optimizer:
       name: Adam
       learning_rates:
-        cnn_lr: 3e-5
-        sequence_encoder_lr: 3e-5
-        actor_lr: 3e-5
-        critic_lr: 3e-5
+        cnn_lr: 1e-4
+        sequence_encoder_lr: 1e-4
+        actor_lr: 3e-4
+        critic_lr: 5e-4
 
-    scheduler:
-      name: linear
-      end_fraction: 0.8
+    # scheduler:
+    #   name: linear
+    #   end_fraction: 0.8
 
     rollout:
       steps_per_env: 2048
@@ -80,7 +80,8 @@ algorithm:
 tracking:
   console: true
   mlflow: true
-  # experiment_name: test
+  # experiment_name: CarRacingLearningRates
+  # run_name: LowerEntropyCoef
   callbacks:
     - name: episode_statistics
       mode: step
@@ -89,10 +90,10 @@ tracking:
       granularity: train_end
 
     - name: record_video
-      interval: 50_000
+      interval: 100_000
 
     - name: evaluation
-      interval: 50_000
+      interval: 100_000
       episodes: 10
       num_envs: 2
       on_event: env_step
@@ -100,8 +101,9 @@ tracking:
     - name: evaluation
       interval: 1
       episodes: 100
-      num_envs: 16
+      num_envs: 8
       on_event: rollout_end
+      # stochastic_diagnostic: true
 
     - name: model_checkpoint
-      interval: 50_000
+      interval: 100_000

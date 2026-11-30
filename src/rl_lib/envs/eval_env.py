@@ -7,6 +7,7 @@ from rl_lib.envs.settings.wrappers.record_video import RecordVideoWrapperSetting
 def eval_env_settings(
     base_env: EnvironmentSettings,
     *,
+    autoreset_mode: AutoresetMode = AutoresetMode.SAME_STEP,
     recording: RecordVideoWrapperSettings | None = None,
     num_envs: int = 1,
 ) -> EnvironmentSettings:
@@ -16,7 +17,7 @@ def eval_env_settings(
             "num_envs": num_envs,
             "render_mode": render_mode,
             "vectorization_mode": "sync",
-            "autoreset_mode": AutoresetMode.NEXT_STEP,
+            "autoreset_mode": autoreset_mode,
             "normalize_rewards": False,
             "wrappers": ([recording] if recording else []) + base_env.wrappers,
         }

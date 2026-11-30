@@ -14,6 +14,7 @@ def calculate_beta_concentrations(
     metrics = {
         **{f"dist/alpha_{i}": value for i, value in enumerate(alphas)},
         **{f"dist/beta_{i}": value for i, value in enumerate(betas)},
+        "dist/variance": dist.variance.mean(),
     }
     return metrics
 
