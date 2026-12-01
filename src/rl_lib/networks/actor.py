@@ -156,7 +156,9 @@ class Actor(nn.Module):
         Raises:
             ValueError: If temperature <= 0.
         """
-        temperature = temperature or 1
+        # temperature = temperature or 1
+        if temperature is None:
+            temperature = 1.0
         raw = self._network(x)
         alpha_raw, beta_raw = raw.chunk(2, dim=-1)
         alpha = (

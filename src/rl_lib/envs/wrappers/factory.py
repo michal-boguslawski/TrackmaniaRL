@@ -4,7 +4,6 @@ from functools import partial
 from gymnasium import Wrapper
 
 from rl_lib.envs.settings.wrappers.base import BaseWrapperSettings
-from rl_lib.envs.settings.wrappers.grayscale import GrayscaleWrapperSettings
 from rl_lib.envs.wrappers.registry import WRAPPERS_REGISTRY
 
 

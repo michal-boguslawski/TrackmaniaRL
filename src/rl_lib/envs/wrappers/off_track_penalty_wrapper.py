@@ -54,6 +54,7 @@ class OffTrackPenaltyWrapper(gym.Wrapper):
         self,
         env: gym.Env,
         penalty_weight: float = 0.05,
+        terminate_after: int = 0,
     ) -> None:
         """Initialize off-track reward shaping.
 
@@ -98,8 +99,14 @@ class OffTrackPenaltyWrapper(gym.Wrapper):
                 "OffTrackPenaltyWrapper requires a reset Gymnasium CarRacing environment"
             )
 
-        centerline = np.asarray([(point[2], point[3]) for point in track], dtype=np.float64)
-        if centerline.ndim != 2 or centerline.shape[1] != 2 or not np.isfinite(centerline).all():
+        centerline = np.asarray(
+            [(point[2], point[3]) for point in track], dtype=np.float64
+        )
+        if (
+            centerline.ndim != 2
+            or centerline.shape[1] != 2
+            or not np.isfinite(centerline).all()
+        ):
             raise RuntimeError("CarRacing generated an invalid track centerline")
         self._centerline = centerline
         return observation, info
@@ -118,19 +125,24 @@ class OffTrackPenaltyWrapper(gym.Wrapper):
             RuntimeError: If called before reset or if the car pose is unavailable.
         """
         observation, reward, terminated, truncated, info = self.env.step(action)
-        if self._centerline is None:
-            raise RuntimeError("OffTrackPenaltyWrapper.step() called before reset()")
+        if "track_lateral_offset" in info:
+            normalized_offset = info["track_lateral_offset"]
+        else:
+            if self._centerline is None:
+                raise RuntimeError(
+                    "OffTrackTerminationWrapper.step() called before reset()"
+                )
 
-        car = getattr(self.unwrapped, "car", None)
-        if car is None or getattr(car, "hull", None) is None:
-            raise RuntimeError("CarRacing car pose is unavailable")
-        position = np.asarray(tuple(car.hull.position), dtype=np.float64)
-        distance = _distance_to_centerline(position, self._centerline)
-        normalized_offset = min(distance / TRACK_WIDTH, 2.0)
+            car = getattr(self.unwrapped, "car", None)
+            if car is None or getattr(car, "hull", None) is None:
+                raise RuntimeError("CarRacing car pose is unavailable")
+            position = np.asarray(tuple(car.hull.position), dtype=np.float64)
+            distance = _distance_to_centerline(position, self._centerline)
+            normalized_offset = min(distance / TRACK_WIDTH, 2.0)
+            info["track_lateral_offset"] = normalized_offset
         excess_offset = max(0.0, normalized_offset - 1.0)
         penalty = -self.penalty_weight * excess_offset**2
 
         info = dict(info)
-        info["track_lateral_offset"] = normalized_offset
         info["off_track_penalty"] = penalty
         return observation, float(reward) + penalty, terminated, truncated, info

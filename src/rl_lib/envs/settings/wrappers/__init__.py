@@ -9,6 +9,12 @@ from rl_lib.envs.settings.wrappers.max_and_skip import MaxAndSkipWrapperSettings
 from rl_lib.envs.settings.wrappers.off_track_penalty import (
     OffTrackPenaltyWrapperSettings,
 )
+from rl_lib.envs.settings.wrappers.off_track_termination import (
+    OffTrackTerminationWrapperSettings,
+)
+from rl_lib.envs.settings.wrappers.power_action_penalty import (
+    PowerActionPenaltyWrapperSettings,
+)
 from rl_lib.envs.settings.wrappers.record_episode import (
     RecordEpisodeStatisticsWrapperSettings,
 )
@@ -23,7 +29,9 @@ WrapperSettings = Annotated[
     | RecordVideoWrapperSettings
     | MaxAndSkipWrapperSettings
     | RewardOnDoneWrapperSettings
-    | OffTrackPenaltyWrapperSettings,
+    | PowerActionPenaltyWrapperSettings
+    | OffTrackPenaltyWrapperSettings
+    | OffTrackTerminationWrapperSettings,
     Field(discriminator="name"),
 ]
 
@@ -33,6 +41,7 @@ __all__ = [
     "GrayscaleWrapperSettings",
     "MaxAndSkipWrapperSettings",
     "OffTrackPenaltyWrapperSettings",
+    "OffTrackTerminationWrapperSettings",
     "RecordEpisodeStatisticsWrapperSettings",
     "RecordVideoWrapperSettings",
     "RewardOnDoneWrapperSettings",

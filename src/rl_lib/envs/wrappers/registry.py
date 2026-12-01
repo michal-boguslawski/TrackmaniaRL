@@ -14,6 +14,10 @@ from gymnasium.wrappers import (
 
 from rl_lib.envs.wrappers.action_couple import CoupledGasBrakeWrapper
 from rl_lib.envs.wrappers.off_track_penalty_wrapper import OffTrackPenaltyWrapper
+from rl_lib.envs.wrappers.off_track_termination_wrapper import (
+    OffTrackTerminationWrapper,
+)
+from rl_lib.envs.wrappers.power_action_penalty import PowerActionPenaltyWrapper
 from rl_lib.envs.wrappers.reward_wrappers import RewardOnEpisodeEndWrapper
 
 WRAPPERS_REGISTRY = {
@@ -24,5 +28,7 @@ WRAPPERS_REGISTRY = {
     "max_and_skip": MaxAndSkipObservation,
     "reward_on_done": RewardOnEpisodeEndWrapper,
     "off_track_penalty": OffTrackPenaltyWrapper,
+    "off_track_termination": OffTrackTerminationWrapper,
     "action_couple": CoupledGasBrakeWrapper,
+    "power_action_penalty": PowerActionPenaltyWrapper,
 }
