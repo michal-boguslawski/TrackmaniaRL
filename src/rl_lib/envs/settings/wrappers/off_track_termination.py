@@ -11,3 +11,8 @@ class OffTrackTerminationWrapperSettings(BaseWrapperSettings):
         description="Select the off-track termination wrapper.",
     )
     terminate_after: PositiveInt
+
+    train_only: bool = Field(
+        default=True,
+        description="Exclude this wrapper from evaluation environments.",
+    )

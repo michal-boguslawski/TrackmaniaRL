@@ -16,5 +16,5 @@ def make_wrapper(settings: BaseWrapperSettings) -> Callable[..., Wrapper]:
     wrapper_cls = WRAPPERS_REGISTRY.get(settings.name)
     if wrapper_cls is None:
         raise ValueError(f"Unknown wrapper name: {settings.name}")
-    options = settings.model_dump(exclude={"name"}, exclude_none=True)
+    options = settings.model_dump(exclude={"name", "train_only"}, exclude_none=True)
     return partial(wrapper_cls, **options)

@@ -13,3 +13,8 @@ class PowerActionPenaltyWrapperSettings(BaseWrapperSettings):
     power_penalty: list[float] | float = Field(
         default=0.0, description="Penalty weights"
     )
+
+    train_only: bool = Field(
+        default=True,
+        description="Exclude this wrapper from evaluation environments.",
+    )

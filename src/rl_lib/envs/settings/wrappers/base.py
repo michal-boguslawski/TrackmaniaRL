@@ -7,3 +7,7 @@ class BaseWrapperSettings(StrictModel):
     """Base class for wrapper settings."""
 
     name: str = Field(..., description="Name of the wrapper.")
+    train_only: bool = Field(
+        default=False,
+        description="Exclude this wrapper from evaluation environments.",
+    )

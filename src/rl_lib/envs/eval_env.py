@@ -19,7 +19,8 @@ def eval_env_settings(
             "vectorization_mode": "sync",
             "autoreset_mode": autoreset_mode,
             "normalize_rewards": False,
-            "wrappers": ([recording] if recording else []) + base_env.wrappers,
+            "wrappers": ([recording] if recording else [])
+            + [w for w in base_env.wrappers if not w.train_only],
         }
     )
     return env_settings

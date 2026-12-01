@@ -20,3 +20,8 @@ class OffTrackPenaltyWrapperSettings(BaseWrapperSettings):
         ge=0.0,
         description="Maximum magnitude of the per-step penalty beyond the road edge.",
     )
+
+    train_only: bool = Field(
+        default=True,
+        description="Exclude this wrapper from evaluation environments.",
+    )

@@ -26,3 +26,8 @@ class RewardOnDoneWrapperSettings(BaseWrapperSettings):
     on_win: FiniteFloat | None = Field(
         default=100.0, description="Optional reward assigned on a successful finish."
     )
+
+    train_only: bool = Field(
+        default=True,
+        description="Exclude this wrapper from evaluation environments.",
+    )
