@@ -54,6 +54,7 @@ def test_mean_stats_and_summary_use_current_result_fields():
     assert prepare_mean_stats_from_results(results, "eval/episode") == {
         "eval/episode/reward": 4.0,
         "eval/episode/length": 6,
+        "eval/episode/std": pytest.approx(2.828427),
     }
     summary = prepare_results_summary(results, "eval/final")
     assert summary["episodes"] == [

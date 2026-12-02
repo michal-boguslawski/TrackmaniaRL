@@ -1,5 +1,7 @@
 """Tests for periodic and final evaluation callback scheduling."""
 
+from threading import Event
+
 from rl_lib.envs.settings.env import EnvironmentSettings
 from rl_lib.evaluation.models import EpisodeResult
 from rl_lib.tracking.callbacks.base import CallbackEvent
@@ -78,5 +80,65 @@ def test_evaluation_callback_triggers_periodic_and_final_evaluations(
         "deterministic": True,
     }
     assert sink.metrics == [
-        ({"eval/episode/reward": 4.0, "eval/episode/length": 6}, 2),
+        (
+            {
+                "eval/episode/reward": 4.0,
+                "eval/episode/length": 6,
+                "eval/episode/std": 2.8284271247461903,
+            },
+            2,
+        ),
+    ]
+
+
+def test_final_evaluation_requires_rollout_end_as_configured_event(
+    monkeypatch, policy
+):
+    periodic_started = Event()
+    release_periodic = Event()
+    calls = []
+
+    monkeypatch.setattr(
+        "rl_lib.tracking.callbacks.evaluate.make_env",
+        lambda config, device: _CloseableEnv(),
+    )
+
+    def run_inference(current_policy, env, **kwargs):
+        calls.append(kwargs["deterministic"])
+        if len(calls) == 1:
+            periodic_started.set()
+            assert release_periodic.wait(timeout=2)
+        reward = 2.0 if len(calls) == 1 else 6.0
+        return [EpisodeResult(reward, 4), EpisodeResult(reward, 4)]
+
+    monkeypatch.setattr(
+        "rl_lib.tracking.callbacks.evaluate.run_inference",
+        run_inference,
+    )
+    sink = _Sink()
+    callback = EvaluationCallback(
+        logger=sink,
+        config=EvaluationCallbackSettings(interval=2, episodes=1),
+        base_env=EnvironmentSettings(),
+    )
+
+    callback.on_event(CallbackEvent.ENV_STEP, step=2, policy=policy)
+    assert periodic_started.wait(timeout=2)
+    callback.on_event(CallbackEvent.ROLLOUT_END, step=10, policy=policy)
+    assert callback._worker.accepted == 1
+
+    release_periodic.set()
+    callback.close()
+
+    assert calls == [True]
+    assert sink.evaluations == []
+    assert sink.metrics == [
+        (
+            {
+                "eval/episode/reward": 2.0,
+                "eval/episode/length": 4,
+                "eval/episode/std": 0.0,
+            },
+            2,
+        ),
     ]

@@ -1,5 +1,5 @@
 run:
-  total_steps: 1_000_000
+  total_steps: 2_000_000
   seed: 42
   device: cuda
   log_level: DEBUG
@@ -7,7 +7,7 @@ run:
 
 environment:
   id: CarRacing-v3
-  num_envs: 8
+  num_envs: 16
   continuous: true
   normalize_rewards: true
   reward_normalization_gamma: 0.99
@@ -32,7 +32,7 @@ environment:
       on_win: 70.0
     - name: action_couple
     - name: power_action_penalty
-      power_penalty: [0.001, 0.002]
+      power_penalty: [0.001, 0.001]
 
 algorithm:
   name: ppo
@@ -76,7 +76,7 @@ algorithm:
       end_factor: 0.05
 
     rollout:
-      steps_per_env: 2048
+      steps_per_env: 1024
 
     optimization:
       minibatch_size: 256

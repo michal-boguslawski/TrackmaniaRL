@@ -137,6 +137,7 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
         config=EvaluationCallbackSettings(
             episodes=2,
             stochastic_diagnostic=True,
+            on_event=CallbackEvent.ROLLOUT_END,
         ),
         base_env=EnvironmentSettings(id="unused", num_envs=1),
         run_seed=17,
@@ -150,7 +151,18 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
     callback.close()
 
     assert calls == [(2, 17, True), (2, 17, False)]
-    assert len(logger.metrics) == 1
+    assert len(logger.metrics) == 2
+    assert logger.metrics[0] == (
+        {
+            "eval/final/episodes": 2,
+            "eval/final/length_mean": 4,
+            "eval/final/reward_mean": 10.0,
+            "eval/final/reward_std": 0.0,
+            "eval/final/reward_max": 10.0,
+            "eval/final/reward_min": 10.0,
+        },
+        100,
+    )
     assert logger.metrics[-1] == (
         {
             "eval/diagnostic/stochastic/episodes": 2,
@@ -163,6 +175,7 @@ def test_evaluation_callback_logs_one_off_stochastic_diagnostic(monkeypatch):
         100,
     )
     assert [path for _, path in logger.evaluations] == [
+        "evaluation/final_results.json",
         "evaluation/stochastic_diagnostic.json"
     ]
 
@@ -207,7 +220,16 @@ def test_evaluation_callback_runs_periodically_only_at_configured_interval(
     callback.close()
 
     assert calls == [(1, None, True)]
-    assert logger.metrics == [({"eval/episode/reward": 8.0, "eval/episode/length": 3}, 10)]
+    assert logger.metrics == [
+        (
+            {
+                "eval/episode/reward": 8.0,
+                "eval/episode/length": 3,
+                "eval/episode/std": 0.0,
+            },
+            10,
+        )
+    ]
     assert logger.evaluations == []
 
 

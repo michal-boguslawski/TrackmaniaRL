@@ -98,7 +98,7 @@ class EvaluationCallback(Callback):
             metrics = prepare_mean_stats_from_results(results, "eval/episode")
             self._logger.log_metrics(metrics, step)
 
-        if periodic_due and final_due:
+        if final_due:
             summary = prepare_results_summary(results, "eval/final")
             self._logger.log_evaluation(summary)
             self._logger.log_metrics(summary["summary"], step)
@@ -129,8 +129,12 @@ class EvaluationCallback(Callback):
         policy: Policy | None = None,
         **kwargs: Any,
     ) -> None:
-        periodic_due = event == self.cfg.on_event and step % self.cfg.interval == 0
-        final_due = event is CallbackEvent.ROLLOUT_END
+        periodic_due = (
+            event == self.cfg.on_event
+            and step % self.cfg.interval == 0
+            and event is not CallbackEvent.ROLLOUT_END
+        )
+        final_due = event == self.cfg.on_event and event is CallbackEvent.ROLLOUT_END
 
         if not (periodic_due or final_due):
             return
@@ -145,7 +149,8 @@ class EvaluationCallback(Callback):
                 step=step,
                 periodic_due=periodic_due,
                 final_due=final_due,
-            )
+            ),
+            must_run=final_due,
         )
 
     def flush(self, *args, **kwargs) -> None:

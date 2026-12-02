@@ -1,6 +1,6 @@
 """Tests for single-flight callback worker lifecycle and scheduling."""
 
-from threading import Event, get_ident
+from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 
 import pytest
@@ -108,6 +108,49 @@ def test_worker_skips_overlapping_triggers_and_owns_resource_lifecycle():
     assert resource_threads[0][1] != get_ident()
 
 
+def test_worker_queues_must_run_job_behind_active_job():
+    started = Event()
+    release = Event()
+    calls = []
+    worker_threads = []
+    prepare_threads = []
+    worker = SingleFlightWorker(
+        lambda: object(),
+        lambda _resource: None,
+        name="test evaluation",
+    )
+
+    def prepare(name):
+        prepare_threads.append((name, get_ident()))
+
+        def run(_resource):
+            calls.append(name)
+            worker_threads.append(get_ident())
+            if name == "periodic":
+                started.set()
+                assert release.wait(timeout=2)
+
+        return run
+
+    assert worker.submit(lambda: prepare("periodic"))
+    assert started.wait(timeout=2)
+    assert worker.submit(lambda: prepare("final"), must_run=True)
+    assert not worker.submit(lambda: prepare("extra periodic"))
+    assert worker.accepted == 2
+    assert worker.skipped == 1
+
+    closer = Thread(target=worker.close)
+    closer.start()
+    release.set()
+    closer.join(timeout=2)
+    assert not closer.is_alive()
+
+    assert calls == ["periodic", "final"]
+    assert len(set(worker_threads)) == 1
+    assert all(thread == get_ident() for _, thread in prepare_threads)
+    assert all(thread != get_ident() for thread in worker_threads)
+
+
 def test_worker_surfaces_job_failure_after_closing_resource():
     closed = Event()
     worker = SingleFlightWorker(
@@ -199,7 +242,11 @@ def test_video_callback_runs_and_closes_its_environment_on_worker(
     assert worker_thread != get_ident()
     assert sink.metrics == [
         (
-            {"video/episode/reward": 1.0, "video/episode/length": 2},
+            {
+                "video/episode/reward": 1.0,
+                "video/episode/length": 2,
+                "video/episode/std": 0.0,
+            },
             1,
         )
     ]

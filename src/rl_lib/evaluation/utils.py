@@ -32,6 +32,7 @@ def prepare_mean_stats_from_results(
     return {
         f"{prefix}/reward": mean(r.reward for r in results),
         f"{prefix}/length": mean(r.length for r in results),
+        f"{prefix}/std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
     }
 
 
