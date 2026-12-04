@@ -63,7 +63,7 @@ class EpisodeStatisticLoggerCallback(Callback):
         if event == CallbackEvent.ENV_STEP:
             self._handle_env_step(step, info)
 
-    def _handle_env_step(self, step: int | None, info: dict[str, Any]) -> None:
+    def _handle_env_step(self, step: int | None, info: dict[str, Any] | None) -> None:
         """Extract and emit or buffer episode metrics for one environment step."""
         if step is None or not isinstance(info, Mapping):
             return

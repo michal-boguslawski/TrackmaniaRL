@@ -22,6 +22,7 @@ import signal
 from contextlib import ExitStack, closing
 from pathlib import Path
 
+from gymnasium.spaces import Box
 import numpy as np
 import torch as T
 
@@ -108,6 +109,8 @@ def run_training(
             )
         )
         env = stack.enter_context(closing(make_env(config.environment, device=device)))
+        assert isinstance(env.observation_space.shape, tuple)
+        assert isinstance(env.single_action_space, Box)
         build_ctx = BuildContext(
             config=config,
             device=device,
@@ -128,7 +131,7 @@ def run_training(
         if callbacks is not None:
             # Drain callback-owned workers while their tracking sinks remain open.
             stack.callback(callbacks.close)
-        trainer.set_callbacks(callbacks)
+            trainer.set_callbacks(callbacks)
 
         metrics_logger.log_config(config.model_dump(mode="json"))
         metrics_logger.log_parameters(

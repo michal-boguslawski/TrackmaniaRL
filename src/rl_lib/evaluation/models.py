@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -12,3 +12,7 @@ class EpisodeResult:
 
     reward: float
     length: int
+    win: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "win", self.reward > 900)

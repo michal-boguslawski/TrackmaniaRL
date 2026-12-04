@@ -94,7 +94,7 @@ class RolloutCollector:
                 once per vector-environment iteration.
         """
         state, _ = self.env.reset(seed=self.seed)
-        done = T.zeros(self.env.num_envs, dtype=T.bool).to(self.env.device)
+        done = T.zeros(self.env.num_envs, dtype=T.bool).to(state.device)
         # self._on_rollout_start(config=self.config(training_steps))
 
         for i in tqdm(range(training_steps)):

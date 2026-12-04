@@ -14,8 +14,7 @@ from rl_lib.envs.make_env import make_env
 from rl_lib.envs.settings.env import EnvironmentSettings
 from rl_lib.evaluation.inference import run_inference
 from rl_lib.evaluation.utils import (
-    prepare_mean_stats_from_results,
-    prepare_results_summary,
+    prepare_results
 )
 from rl_lib.policy.policy import Policy
 from rl_lib.tracking.callbacks.background import SingleFlightWorker
@@ -95,11 +94,11 @@ class EvaluationCallback(Callback):
         )
 
         if periodic_due and not final_due:
-            metrics = prepare_mean_stats_from_results(results, "eval/episode")
-            self._logger.log_metrics(metrics, step)
+            metrics = prepare_results(results, "eval/episode")
+            self._logger.log_metrics(metrics["summary"], step)
 
         if final_due:
-            summary = prepare_results_summary(results, "eval/final")
+            summary = prepare_results(results, "eval/final")
             self._logger.log_evaluation(summary)
             self._logger.log_metrics(summary["summary"], step)
 
@@ -112,7 +111,7 @@ class EvaluationCallback(Callback):
                 device=self.device,
                 deterministic=False,
             )
-            diagnostic = prepare_results_summary(
+            diagnostic = prepare_results(
                 diagnostic_results,
                 "eval/diagnostic/stochastic",
             )

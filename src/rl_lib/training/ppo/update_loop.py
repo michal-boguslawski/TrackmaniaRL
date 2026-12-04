@@ -40,6 +40,12 @@ def run_ppo_update_loop(
         on_minibatch: Callback dispatcher receiving ``metrics`` and ``step``.
         on_epoch: Callback dispatcher invoked after each complete epoch.
     """
+    if optimization_settings.advantage_normalization_strategy == "global":
+        batch["advantages"] = (
+            batch["advantages"] - batch["advantages"].mean()
+        ) / (
+            batch["advantages"].std() + optimization_settings.advantage_epsilon
+        )
     for epoch in range(optimization_settings.epochs):
         epoch_kls: list[T.Tensor] = []
         minibatches = get_iid_minibatches(
@@ -50,6 +56,12 @@ def run_ppo_update_loop(
         )
         for minibatch in minibatches:
             try:
+                if optimization_settings.advantage_normalization_strategy == "batch":
+                    minibatch["advantages"] = (
+                        minibatch["advantages"] - minibatch["advantages"].mean()
+                    ) / (
+                        minibatch["advantages"].std() + optimization_settings.advantage_epsilon
+                    )
                 minibatch_metrics = train_step(**minibatch)
             except Exception as error:
                 logger.error(
@@ -78,10 +90,11 @@ def run_ppo_update_loop(
                 epoch_kls.append(approx_kl_value)
 
         mean_epoch_kl = T.stack(epoch_kls).mean() if epoch_kls else None
-        metrics_logger.on_event(
-            CallbackEvent.EPOCH_END,
-            step=training_step,
-        )
+        if metrics_logger:
+            metrics_logger.on_event(
+                CallbackEvent.EPOCH_END,
+                step=training_step,
+            )
         if (
             kl_control_settings is not None
             and mean_epoch_kl is not None

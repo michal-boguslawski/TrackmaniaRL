@@ -2,6 +2,7 @@
 
 from dataclasses import fields
 from logging import getLogger
+from typing import Any
 
 import torch as T
 from torch.nn.utils import clip_grad_norm_
@@ -137,11 +138,12 @@ class PPOTrainer:
                     )
             else:
                 rollout_metrics = {}
-            self._callbacks.on_event(
-                CallbackEvent.TRAIN_START,
-                step=global_step,
-                metrics=rollout_metrics,
-            )
+            if self._callbacks:
+                self._callbacks.on_event(
+                    CallbackEvent.TRAIN_START,
+                    step=global_step,
+                    metrics=rollout_metrics,
+                )
             self.modules.train()
             run_ppo_update_loop(
                 batch=batch,
@@ -153,7 +155,8 @@ class PPOTrainer:
                 kl_control_settings=self.cfg.kl,
             )
 
-            self._callbacks.on_event(CallbackEvent.TRAIN_END, step=global_step)
+            if self._callbacks:
+                self._callbacks.on_event(CallbackEvent.TRAIN_END, step=global_step)
             self.rollout_buffer.reset_counter()
 
             if self._scheduler:
@@ -239,3 +242,6 @@ class PPOTrainer:
             **update_metrics,
             **optimization_metrics,
         }
+
+    def config(self) -> dict[str, Any]:
+        return {}

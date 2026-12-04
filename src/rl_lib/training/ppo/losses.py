@@ -1,10 +1,11 @@
 """PPO objective terms and their diagnostic metrics."""
 
 from dataclasses import dataclass
+from typing import TypeGuard
 
 import torch as T
 from torch import nn
-from torch.distributions import Distribution
+from torch.distributions import Distribution, TransformedDistribution
 
 from rl_lib.tracking.verbosity import Verbosity, as_verbosity
 from rl_lib.training.entropy import EntropyDecay
@@ -14,6 +15,12 @@ from rl_lib.training.ppo.config.loss import (
     PPOLossConfig,
 )
 from rl_lib.training.ppo.metrics.contexts import PPOUpdateContext
+
+
+def has_base_dist(
+    dist: Distribution,
+) -> TypeGuard[TransformedDistribution]:
+    return isinstance(dist, TransformedDistribution)
 
 
 @dataclass
@@ -79,10 +86,6 @@ class PPOLosses:
     ) -> T.Tensor:
         """Compute actor loss and leave diagnostic tensors on their device."""
         advantages = update_context.advantages
-        if actor_loss_cfg.advantage_normalization_strategy == "batch":
-            advantages = (advantages - advantages.mean()) / (
-                advantages.std() + actor_loss_cfg.advantage_epsilon
-            )
 
         assert update_context.new_log_probs.shape == update_context.old_log_probs.shape
         log_ratio = update_context.new_log_probs - update_context.old_log_probs
@@ -129,7 +132,12 @@ class PPOLosses:
     @staticmethod
     def entropy_loss(update_context: PPOUpdateContext) -> T.Tensor:
         """Compute entropy and leave diagnostics on-device."""
-        entropy = update_context.dist.base_dist.entropy()
+        if has_base_dist(update_context.dist):
+            dist = update_context.dist.base_dist
+        else:
+            dist = update_context.dist
+
+        entropy = dist.entropy()
         assert isinstance(entropy, T.Tensor)
         entropy_loss = entropy.sum(dim=-1).mean()
         return entropy_loss

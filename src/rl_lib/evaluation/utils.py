@@ -9,7 +9,7 @@ from rl_lib.evaluation.models import EpisodeResult
 
 def get_results_from_info(
     info: dict[str, Any], stats_key: str = "episode"
-) -> list[EpisodeResult]:
+) -> list[EpisodeResult] | None:
     episode_info = info.get("final_info")
     if not isinstance(episode_info, Mapping) or stats_key not in episode_info:
         episode_info = info
@@ -22,21 +22,22 @@ def get_results_from_info(
         return [EpisodeResult(float(r), int(l)) for r, l in zip(rewards, lengths)]
 
 
-def prepare_mean_stats_from_results(
-    results: list[EpisodeResult],
-    prefix: str,
-) -> dict[str, float]:
-    if not results:
-        return {}
+# def prepare_mean_stats_from_results(
+#     results: list[EpisodeResult],
+#     prefix: str,
+# ) -> dict[str, float]:
+#     if not results:
+#         return {}
 
-    return {
-        f"{prefix}/reward": mean(r.reward for r in results),
-        f"{prefix}/length": mean(r.length for r in results),
-        f"{prefix}/std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
-    }
+#     return {
+#         f"{prefix}/reward": mean(r.reward for r in results),
+#         f"{prefix}/length": mean(r.length for r in results),
+#         f"{prefix}/std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
+#         f"{prefix}/win_rate": sum(r.win for r in results) / len(results),
+#     }
 
 
-def prepare_results_summary(
+def prepare_results(
     results: list[EpisodeResult],
     prefix: str,
 ) -> dict[str, float | dict[str, float] | list[dict[str, float]]]:
@@ -54,5 +55,6 @@ def prepare_results_summary(
         f"{prefix}/reward_std": stdev(result.reward for result in results),
         f"{prefix}/reward_max": max(result.reward for result in results),
         f"{prefix}/reward_min": min(result.reward for result in results),
+        f"{prefix}/win_rate": sum(result.win for result in results) / len(results),
     }
     return summary

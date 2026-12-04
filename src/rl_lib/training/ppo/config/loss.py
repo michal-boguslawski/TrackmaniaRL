@@ -9,20 +9,11 @@ from rl_lib.training.settings.loss import EntropySettings
 
 
 class PPOActorLossSettings(StrictModel):
-    advantage_normalization_strategy: Literal["batch", "global"] | None = Field(
-        default=None,
-        description="Normalize advantages per minibatch, globally, or not at all.",
-    )
     log_ratio_min: FiniteFloat = Field(
         default=-5.0, description="Lower bound applied to policy log ratios."
     )
     log_ratio_max: FiniteFloat = Field(
         default=5.0, description="Upper bound applied to policy log ratios."
-    )
-    advantage_epsilon: float = Field(
-        default=1e-4,
-        gt=0,
-        description="Small constant used when normalizing advantages.",
     )
     ppo_epsilon: float = Field(
         default=0.2, gt=0, lt=1, description="PPO policy clipping range."
