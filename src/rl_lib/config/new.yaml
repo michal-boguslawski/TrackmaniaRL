@@ -1,5 +1,5 @@
 run:
-  total_steps: 2_000_000
+  total_steps: 10_000
   seed: 42
   device: cuda
   log_level: DEBUG
@@ -7,7 +7,7 @@ run:
 
 environment:
   id: CarRacing-v3
-  num_envs: 16
+  num_envs: 2
   continuous: true
   normalize_rewards: true
   reward_normalization_gamma: 0.995
@@ -86,7 +86,7 @@ algorithm:
 tracking:
   console: true
   mlflow: true
-  # experiment_name: CarRacingLearningRates
+  experiment_name: CarRacingTests
   # run_name: LowerEntropyCoef
   callbacks:
     - name: episode_statistics
@@ -98,17 +98,17 @@ tracking:
     - name: record_video
       interval: 100_000
 
-    - name: evaluation
-      interval: 100_000
-      episodes: 25
-      num_envs: 4
-      on_event: env_step
+    # - name: evaluation
+    #   interval: 100_000
+    #   episodes: 25
+    #   num_envs: 4
+    #   on_event: env_step
 
-    - name: evaluation
-      interval: 1
-      episodes: 100
-      num_envs: 8
-      on_event: rollout_end
+    # - name: evaluation
+    #   interval: 1
+    #   episodes: 100
+    #   num_envs: 8
+    #   on_event: rollout_end
       # stochastic_diagnostic: true
 
     - name: model_checkpoint

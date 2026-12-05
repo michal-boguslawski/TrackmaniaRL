@@ -6,10 +6,13 @@ when an episode terminates, truncates, or wins (completes a lap).
 
 # src/rl_lib/envs/reward_wrappers.py
 from collections.abc import Callable
+from logging import getLogger
 
 import gymnasium as gym
 
 RewardAdjustment = float | Callable[[float], float]
+
+logger = getLogger(__file__)
 
 
 class RewardOnEpisodeEndWrapper(gym.Wrapper):
@@ -23,7 +26,7 @@ class RewardOnEpisodeEndWrapper(gym.Wrapper):
     Each adjustment can be:
       - None: no adjustment
       - float: added to the reward
-      - callable: called as adjustment(reward) -> new_reward
+      - callable: called as adjustment(float(reward)) -> new_reward
 
     Attributes:
         _on_terminated: Adjustment for terminated episodes.
@@ -57,7 +60,7 @@ class RewardOnEpisodeEndWrapper(gym.Wrapper):
         if adjustment is None:
             return reward
         if callable(adjustment):
-            return adjustment(reward)
+            return adjustment(float(reward))
         return reward + adjustment
 
     def step(self, action):
@@ -65,10 +68,11 @@ class RewardOnEpisodeEndWrapper(gym.Wrapper):
         observation, reward, terminated, truncated, info = self.env.step(action)
 
         if terminated and info.get("lap_finished"):
-            reward = self._apply(reward, self._on_win)
+            reward = self._apply(float(reward), self._on_win)
+            logger.debug(f"Episode ended with win.")
         elif terminated:
-            reward = self._apply(reward, self._on_terminated)
+            reward = self._apply(float(reward), self._on_terminated)
         elif truncated:
-            reward = self._apply(reward, self._on_truncated)
+            reward = self._apply(float(reward), self._on_truncated)
 
         return observation, reward, terminated, truncated, info

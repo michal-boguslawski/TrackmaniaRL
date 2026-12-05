@@ -28,7 +28,7 @@ logger = getLogger(__name__)
 def find_env_wrapper(
     env: gym.Env,
     wrapper_type: type[gym.Wrapper],
-) -> gym.Wrapper | None:
+) -> gym.Env | None:
     current = env
 
     while isinstance(current, gym.Wrapper):
@@ -111,22 +111,25 @@ class RecordVideoCallback(Callback):
             device=self.device,
         )
 
-        recorder = None
-        if isinstance(env, gym.vector.SyncVectorEnv):
-            recorder = find_env_wrapper(
-                env.envs[0],
-                gym.wrappers.RecordVideo,
-            )
+        metrics = prepare_results(results, "video/episode")
+        if metrics:
+            self._logger.log_metrics(metrics["summary"], step)
+
+        vector_env = env
+        while isinstance(vector_env, gym.vector.VectorWrapper):
+            vector_env = vector_env.unwrapped
+        if not isinstance(vector_env, gym.vector.SyncVectorEnv):
+            return
+        recorder = find_env_wrapper(
+            vector_env.envs[0],
+            gym.wrappers.RecordVideo,
+        )
         if not recorder:
             return
         
         video_path = stop_video_recording(recorder)
 
         logger.debug(f"Video saved in {video_path}")
-
-        metrics = prepare_results(results, "video/episode")
-        if metrics:
-            self._logger.log_metrics(metrics["summary"], step)
         if video_path is not None:
             self._logger.log_artifact(str(video_path), "videos")
 
