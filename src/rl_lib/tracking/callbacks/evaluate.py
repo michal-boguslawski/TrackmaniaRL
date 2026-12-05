@@ -95,12 +95,14 @@ class EvaluationCallback(Callback):
 
         if periodic_due and not final_due:
             metrics = prepare_results(results, "eval/episode")
-            self._logger.log_metrics(metrics["summary"], step)
+            if metrics:
+                self._logger.log_metrics(metrics["summary"], step)
 
         if final_due:
             summary = prepare_results(results, "eval/final")
-            self._logger.log_evaluation(summary)
-            self._logger.log_metrics(summary["summary"], step)
+            if summary:
+                self._logger.log_evaluation(summary)
+                self._logger.log_metrics(summary["summary"], step)
 
         if self.cfg.stochastic_diagnostic:
             diagnostic_results = run_inference(
@@ -115,16 +117,17 @@ class EvaluationCallback(Callback):
                 diagnostic_results,
                 "eval/diagnostic/stochastic",
             )
-            self._logger.log_evaluation(
-                diagnostic,
-                artifact_path="evaluation/stochastic_diagnostic.json",
-            )
-            self._logger.log_metrics(diagnostic["summary"], step)
+            if diagnostic:
+                self._logger.log_evaluation(
+                    diagnostic,
+                    artifact_path="evaluation/stochastic_diagnostic.json",
+                )
+                self._logger.log_metrics(diagnostic["summary"], step)
 
     def on_event(
         self,
         event: CallbackEvent,
-        step: int,
+        step: int = 0,
         policy: Policy | None = None,
         **kwargs: Any,
     ) -> None:

@@ -6,13 +6,14 @@ from typing import Any
 
 import torch as T
 from gymnasium.vector import AutoresetMode, VectorEnv
+import gymnasium as gym
 
 from rl_lib.envs.eval_env import eval_env_settings
 from rl_lib.envs.make_env import make_env
 from rl_lib.envs.settings.env import EnvironmentSettings
 from rl_lib.envs.settings.wrappers.record_video import RecordVideoWrapperSettings
 from rl_lib.evaluation.inference import run_inference
-from rl_lib.evaluation.utils import prepare_mean_stats_from_results
+from rl_lib.evaluation.utils import prepare_results
 from rl_lib.paths import RunPaths
 from rl_lib.policy.policy import Policy
 from rl_lib.tracking.callbacks.background import SingleFlightWorker
@@ -22,6 +23,20 @@ from rl_lib.tracking.config.callbacks.record_video import RecordVideoCallbackSet
 from rl_lib.tracking.sinks.base import MetricsSink
 
 logger = getLogger(__name__)
+
+
+def find_env_wrapper(
+    env: gym.Env,
+    wrapper_type: type[gym.Wrapper],
+) -> gym.Wrapper | None:
+    current = env
+
+    while isinstance(current, gym.Wrapper):
+        if isinstance(current, wrapper_type):
+            return current
+        current = current.env
+
+    return None
 
 
 class RecordVideoCallback(Callback):
@@ -96,19 +111,29 @@ class RecordVideoCallback(Callback):
             device=self.device,
         )
 
-        video_path = stop_video_recording(env.env.envs[0])
+        recorder = None
+        if isinstance(env, gym.vector.SyncVectorEnv):
+            recorder = find_env_wrapper(
+                env.envs[0],
+                gym.wrappers.RecordVideo,
+            )
+        if not recorder:
+            return
+        
+        video_path = stop_video_recording(recorder)
 
         logger.debug(f"Video saved in {video_path}")
 
-        metrics = prepare_mean_stats_from_results(results, "video/episode")
-        self._logger.log_metrics(metrics, step)
+        metrics = prepare_results(results, "video/episode")
+        if metrics:
+            self._logger.log_metrics(metrics["summary"], step)
         if video_path is not None:
             self._logger.log_artifact(str(video_path), "videos")
 
     def on_event(
         self,
         event: CallbackEvent,
-        step: int,
+        step: int = 0,
         policy: Policy | None = None,
         **kwargs: Any,
     ) -> None:

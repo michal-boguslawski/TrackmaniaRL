@@ -10,7 +10,7 @@ environment:
   num_envs: 16
   continuous: true
   normalize_rewards: true
-  reward_normalization_gamma: 0.99
+  reward_normalization_gamma: 0.995
   reward_normalization_epsilon: 0.00000001
   vectorization_mode: async
   autoreset_mode: SameStep
@@ -41,7 +41,7 @@ algorithm:
     encoder:
       stack_size: 4
     actor:
-      concentration_offset: 1.
+      concentration_offset: 4.
     critic: {}
 
   trainer:
@@ -50,15 +50,14 @@ algorithm:
 
     loss:
       actor_loss_cfg:
-        ppo_epsilon: 0.1
-        # mean_reg_coef: 0.05
+        ppo_epsilon: 0.2
 
       critic_loss_cfg:
         critic_beta: 0.5
 
       entropy:
         coefficient: 5e-3
-        decay: 0.99999
+        decay: 0.99998
         min_coefficient:  1e-6
 
     optimizer:
@@ -76,6 +75,7 @@ algorithm:
 
     rollout:
       steps_per_env: 2048
+      gamma: 0.995
 
     optimization:
       minibatch_size: 512

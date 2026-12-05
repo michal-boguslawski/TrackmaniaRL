@@ -38,7 +38,7 @@ class CheckpointsCallbackConfig(StrictModel):
 class RunConfig(StrictModel):
     run: RunSettings = Field(default_factory=RunSettings)
     environment: EnvironmentSettings = Field(default_factory=EnvironmentSettings)
-    algorithm: PPOAlgorithmConfig = Field(default_factory=PPOAlgorithmConfig)
+    algorithm: PPOAlgorithmConfig
     tracking: TrackingSettings = Field(default_factory=TrackingSettings)
 
 

@@ -28,9 +28,15 @@ def stop_video_recording(env: gym.Env) -> Path | None:
             # only call if defined on THIS level, not inherited via delegation,
             # so we don't accidentally trigger it twice while walking down
             if method_name in vars(type(current)) or method_name in vars(current):
-                video_folder = Path(getattr(current, "video_folder", None))
-                video_name = getattr(current, "_video_name", None) + ".mp4"
+                video_folder_path = getattr(current, "video_folder", None)
+                video_name = getattr(current, "_video_name", None)
+                if video_folder_path is None or video_name is None:
+                    return
+                video_folder = Path(video_folder_path)
+                video_name = video_name + ".mp4"
                 video_path = video_folder / video_name
+                
+                assert stop_fn is not None
                 stop_fn()
                 return video_path
         if not isinstance(current, gym.Wrapper):

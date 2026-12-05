@@ -2,9 +2,29 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from statistics import mean, stdev
-from typing import Any
+from typing import Any, TypedDict
 
 from rl_lib.evaluation.models import EpisodeResult
+
+
+class EpisodeDict(TypedDict):
+    length: int
+    reward: float
+
+
+class ResultsSummary(TypedDict):
+    episodes: int
+    length_mean: float
+    reward_mean: float
+    reward_std: float
+    reward_max: float
+    reward_min: float
+    win_rate: float
+
+
+class PreparedResults(TypedDict):
+    episodes: list[EpisodeDict]
+    summary: dict[str, float]
 
 
 def get_results_from_info(
@@ -22,39 +42,29 @@ def get_results_from_info(
         return [EpisodeResult(float(r), int(l)) for r, l in zip(rewards, lengths)]
 
 
-# def prepare_mean_stats_from_results(
-#     results: list[EpisodeResult],
-#     prefix: str,
-# ) -> dict[str, float]:
-#     if not results:
-#         return {}
-
-#     return {
-#         f"{prefix}/reward": mean(r.reward for r in results),
-#         f"{prefix}/length": mean(r.length for r in results),
-#         f"{prefix}/std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
-#         f"{prefix}/win_rate": sum(r.win for r in results) / len(results),
-#     }
-
-
 def prepare_results(
     results: list[EpisodeResult],
     prefix: str,
-) -> dict[str, float | dict[str, float] | list[dict[str, float]]]:
+) -> PreparedResults | None:
     if not results:
-        return {}
+        return None
 
-    summary = {}
-    summary["episodes"] = [
-        {"length": result.length, "reward": result.reward} for result in results
-    ]
-    summary["summary"] = {
-        f"{prefix}/episodes": len(results),
-        f"{prefix}/length_mean": mean(result.length for result in results),
-        f"{prefix}/reward_mean": mean(result.reward for result in results),
-        f"{prefix}/reward_std": stdev(result.reward for result in results),
-        f"{prefix}/reward_max": max(result.reward for result in results),
-        f"{prefix}/reward_min": min(result.reward for result in results),
-        f"{prefix}/win_rate": sum(result.win for result in results) / len(results),
+    summary: dict[str, float] = {
+        f"{prefix}/episodes": float(len(results)),
+        f"{prefix}/length_mean": mean(r.length for r in results),
+        f"{prefix}/reward_mean": mean(r.reward for r in results),
+        f"{prefix}/reward_std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
+        f"{prefix}/reward_max": max(r.reward for r in results),
+        f"{prefix}/reward_min": min(r.reward for r in results),
+        f"{prefix}/win_rate": sum(r.win for r in results) / len(results),
     }
-    return summary
+
+    episodes: list[EpisodeDict] = [
+        {"length": r.length, "reward": r.reward}
+        for r in results
+    ]
+
+    return {
+        "episodes": episodes,
+        "summary": summary,
+    }
