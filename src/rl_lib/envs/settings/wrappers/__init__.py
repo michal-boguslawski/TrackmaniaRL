@@ -20,10 +20,12 @@ from rl_lib.envs.settings.wrappers.record_episode import (
 )
 from rl_lib.envs.settings.wrappers.record_video import RecordVideoWrapperSettings
 from rl_lib.envs.settings.wrappers.reward_on_done import RewardOnDoneWrapperSettings
+from rl_lib.envs.settings.wrappers.finish_line import FinishLineWrapperSettings
 
 WrapperSettings = Annotated[
     GrayscaleWrapperSettings
     | CoupledGasBrakeWrapperSettings
+    | FinishLineWrapperSettings
     | FrameStackWrapperSettings
     | RecordEpisodeStatisticsWrapperSettings
     | RecordVideoWrapperSettings
@@ -37,6 +39,7 @@ WrapperSettings = Annotated[
 
 __all__ = [
     "CoupledGasBrakeWrapperSettings",
+    "FinishLineWrapperSettings",
     "FrameStackWrapperSettings",
     "GrayscaleWrapperSettings",
     "MaxAndSkipWrapperSettings",

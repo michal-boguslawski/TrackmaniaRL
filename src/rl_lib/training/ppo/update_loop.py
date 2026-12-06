@@ -90,22 +90,33 @@ def run_ppo_update_loop(
                 epoch_kls.append(approx_kl_value)
 
         mean_epoch_kl = T.stack(epoch_kls).mean() if epoch_kls else None
-        if metrics_logger:
-            metrics_logger.on_event(
-                CallbackEvent.EPOCH_END,
-                step=training_step,
-            )
+        should_stop = False
+
         if (
             kl_control_settings is not None
             and mean_epoch_kl is not None
             and training_step > kl_control_settings.warmup_steps
             and kl_control_settings.hard_stop
         ):
-            assert isinstance(mean_epoch_kl, T.Tensor)
-            if bool((mean_epoch_kl > kl_control_settings.target_kl).item()):
-                logger.warning(
-                    "Early stop after epoch %s: mean approximate KL exceeded %.4f",
-                    epoch,
-                    kl_control_settings.target_kl,
-                )
-                break
+            should_stop = bool(
+                (mean_epoch_kl > kl_control_settings.target_kl).item()
+            )
+
+        if metrics_logger:
+            metrics_logger.on_event(
+                CallbackEvent.EPOCH_END,
+                step=training_step,
+                metrics=(
+                    {"optimization/kl_early_stopped": epoch}
+                    if should_stop
+                    else None
+                ),
+            )
+
+        if should_stop and kl_control_settings is not None:
+            logger.warning(
+                "Early stop after epoch %s: mean approximate KL exceeded %.4f",
+                epoch,
+                kl_control_settings.target_kl,
+            )
+            break

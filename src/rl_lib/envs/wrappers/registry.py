@@ -19,9 +19,11 @@ from rl_lib.envs.wrappers.off_track_termination_wrapper import (
 )
 from rl_lib.envs.wrappers.power_action_penalty import PowerActionPenaltyWrapper
 from rl_lib.envs.wrappers.reward_wrappers import RewardOnEpisodeEndWrapper
+from rl_lib.envs.wrappers.finish_line_wrapper import FinishLineWrapper
 
 WRAPPERS_REGISTRY = {
     "grayscale": GrayscaleObservation,
+    "finish_line": FinishLineWrapper,
     "frame_stack": FrameStackObservation,
     "record_episode_stats": RecordEpisodeStatistics,
     "record_video": RecordVideo,

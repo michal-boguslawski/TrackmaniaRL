@@ -1,5 +1,5 @@
 run:
-  total_steps: 10_000
+  total_steps: 200_000
   seed: 42
   device: cuda
   log_level: DEBUG
@@ -7,7 +7,7 @@ run:
 
 environment:
   id: CarRacing-v3
-  num_envs: 2
+  num_envs: 8
   continuous: true
   normalize_rewards: true
   reward_normalization_gamma: 0.995
@@ -19,6 +19,8 @@ environment:
       keep_dim: true
     - name: off_track_termination
       terminate_after: 300
+    - name: finish_line
+      extra_steps: 10
     - name: record_episode_stats
       buffer_length: 100
       stats_key: episode
@@ -27,12 +29,12 @@ environment:
     - name: off_track_penalty
       penalty_weight: 0.05
     - name: reward_on_done
-      on_terminated: -50.0
+      # on_terminated: -50.0
       on_truncated: 0.0
       on_win: 70.0
     - name: action_couple
-    - name: power_action_penalty
-      power_penalty: [0.001, 0.001]
+    # - name: power_action_penalty
+    #   power_penalty: [0.001, 0.001]
 
 algorithm:
   name: ppo
@@ -41,7 +43,13 @@ algorithm:
     encoder:
       stack_size: 4
     actor:
-      concentration_offset: 4.
+      concentration_offset: 1.
+      hidden_layers:
+      - out_dim: 256
+        activation: tanh
+        init_gain: 1.4142135623730951
+        init_bias: 0.0
+        bias: true
     critic: {}
 
   trainer:
@@ -68,10 +76,10 @@ algorithm:
         actor_lr: 1e-4
         critic_lr: 3e-4
 
-    scheduler:
-      name: linear
-      end_fraction: 1.
-      end_factor: 0.05
+    # scheduler:
+    #   name: linear
+    #   end_fraction: 1.
+    #   end_factor: 0.05
 
     rollout:
       steps_per_env: 2048
@@ -86,7 +94,7 @@ algorithm:
 tracking:
   console: true
   mlflow: true
-  experiment_name: CarRacingTests
+  # experiment_name: CarRacingLearningRates
   # run_name: LowerEntropyCoef
   callbacks:
     - name: episode_statistics
@@ -98,17 +106,17 @@ tracking:
     - name: record_video
       interval: 100_000
 
-    # - name: evaluation
-    #   interval: 100_000
-    #   episodes: 25
-    #   num_envs: 4
-    #   on_event: env_step
+    - name: evaluation
+      interval: 100_000
+      episodes: 25
+      num_envs: 4
+      on_event: env_step
 
-    # - name: evaluation
-    #   interval: 1
-    #   episodes: 100
-    #   num_envs: 8
-    #   on_event: rollout_end
+    - name: evaluation
+      interval: 1
+      episodes: 100
+      num_envs: 8
+      on_event: rollout_end
       # stochastic_diagnostic: true
 
     - name: model_checkpoint

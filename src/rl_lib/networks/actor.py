@@ -70,10 +70,10 @@ class Actor(nn.Module):
         self.action_dim = action_dim
         self.in_dim = in_dim
         self.cfg = settings
-        if len(action_low) != action_dim or len(action_high) != action_dim:
+        if action_low is None or action_high is None or len(action_low) != action_dim or len(action_high) != action_dim:
             raise ValueError(
                 f"actor action bounds must each have action_dim={action_dim} values; "
-                f"got {len(action_low)} and {len(action_high)}"
+                f"got {len(action_low) if action_low else 0} and {len(action_high) if action_high else 0}"
             )
         if (
             isinstance(self.cfg.concentration_offset, list)

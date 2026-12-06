@@ -54,7 +54,6 @@ class OffTrackPenaltyWrapper(gym.Wrapper):
         self,
         env: gym.Env,
         penalty_weight: float = 0.05,
-        terminate_after: int = 0,
     ) -> None:
         """Initialize off-track reward shaping.
 

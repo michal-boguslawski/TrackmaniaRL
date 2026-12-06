@@ -1,11 +1,10 @@
 """PPO objective terms and their diagnostic metrics."""
 
 from dataclasses import dataclass
-from typing import TypeGuard
 
 import torch as T
 from torch import nn
-from torch.distributions import Distribution, TransformedDistribution
+
 
 from rl_lib.tracking.verbosity import Verbosity, as_verbosity
 from rl_lib.training.entropy import EntropyDecay
@@ -15,12 +14,9 @@ from rl_lib.training.ppo.config.loss import (
     PPOLossConfig,
 )
 from rl_lib.training.ppo.metrics.contexts import PPOUpdateContext
+from rl_lib.training.utils import has_base_dist
 
 
-def has_base_dist(
-    dist: Distribution,
-) -> TypeGuard[TransformedDistribution]:
-    return isinstance(dist, TransformedDistribution)
 
 
 @dataclass
