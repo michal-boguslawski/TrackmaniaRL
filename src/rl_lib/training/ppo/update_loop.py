@@ -107,7 +107,7 @@ def run_ppo_update_loop(
                 CallbackEvent.EPOCH_END,
                 step=training_step,
                 metrics=(
-                    {"optimization/kl_early_stopped": epoch}
+                    {"optimization/kl_early_stopped": T.tensor(epoch, dtype=T.float32, device=batch["advantages"].device)}
                     if should_stop
                     else None
                 ),

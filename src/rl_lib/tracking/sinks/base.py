@@ -8,8 +8,6 @@ provide backend-specific storage.
 from abc import ABC, abstractmethod
 from typing import Any
 
-from rl_lib.evaluation.utils import PreparedResults
-
 
 class MetricsSink(ABC):
     """Base interface for experiment tracking backends.
@@ -54,7 +52,7 @@ class MetricsSink(ABC):
     @abstractmethod
     def log_evaluation(
         self,
-        results: PreparedResults,
+        results: dict[str, float | dict[str, float] | list[dict[str, float]]],
         artifact_path: str = "evaluation/final_results.json",
     ) -> None:
         """Persist evaluation details when supported by the backend."""

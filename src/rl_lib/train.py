@@ -165,11 +165,15 @@ def main(
         config_path: YAML training configuration.
     """
     config = load_config(str(config_path))
+    logger = logging.getLogger(__name__)
     try:
         run_training(
             config,
             config_path=config_path,
         )
+    except Exception:
+        logger.exception("Run finished unexpectedly")
+        raise
     finally:
         shutdown_logging()
 

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Self
 
 import mlflow
-import mlflow.pytorch
+from mlflow.pytorch import log_model as log_pytorch_model
+from mlflow.pytorch import SERIALIZATION_FORMAT_PICKLE
 import torch
 from mlflow.entities import Metric
 from mlflow.tracking import MlflowClient
@@ -135,11 +136,11 @@ class MLflowMetricsSink(MetricsSink):
         mlflow.log_params({k: str(v) for k, v in parameters.items()})
 
     def log_config(
-        self, config: dict, artifact_file: str = "config/run_config.yaml"
+        self, config: dict, artifact_path: str = "config/run_config.yaml"
     ) -> None:
         """Log full config dict as YAML artifact."""
         self._ensure_open()
-        mlflow.log_dict(config, artifact_file)
+        mlflow.log_dict(config, artifact_path)
 
     def log_model(
         self,
@@ -149,11 +150,11 @@ class MLflowMetricsSink(MetricsSink):
     ) -> None:
         """Log PyTorch model to MLflow with optional registry."""
         self._ensure_open()
-        mlflow.pytorch.log_model(
+        log_pytorch_model(
             model,
             name=artifact_path,
             registered_model_name=registered_model_name or self._registered_model_name,
-            serialization_format=mlflow.pytorch.SERIALIZATION_FORMAT_PICKLE,
+            serialization_format=SERIALIZATION_FORMAT_PICKLE,
             pip_requirements=[f"torch=={torch.__version__.split('+')[0]}", "mlflow"],
         )
 
@@ -190,7 +191,7 @@ class MLflowMetricsSink(MetricsSink):
         self._client.log_table(
             self.run_id,
             results,
-            normalize_artifact_path(artifact_path),
+            artifact_path,
         )
 
     def close(self, status: str = "FINISHED") -> None:
