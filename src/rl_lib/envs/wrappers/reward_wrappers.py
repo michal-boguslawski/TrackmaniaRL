@@ -6,13 +6,11 @@ when an episode terminates, truncates, or wins (completes a lap).
 
 # src/rl_lib/envs/reward_wrappers.py
 from collections.abc import Callable
-from logging import getLogger
 
 import gymnasium as gym
+from gymnasium.wrappers import TransformReward
 
 RewardAdjustment = float | Callable[[float], float]
-
-logger = getLogger(__file__)
 
 
 class RewardOnEpisodeEndWrapper(gym.Wrapper):
@@ -69,10 +67,14 @@ class RewardOnEpisodeEndWrapper(gym.Wrapper):
 
         if terminated and info.get("lap_finished"):
             reward = self._apply(float(reward), self._on_win)
-            logger.debug(f"Episode ended with win.")
         elif terminated:
             reward = self._apply(float(reward), self._on_terminated)
         elif truncated:
             reward = self._apply(float(reward), self._on_truncated)
 
         return observation, reward, terminated, truncated, info
+
+
+def reward_scale(env: gym.Env, scaler: float) -> TransformReward:
+    """Scale rewards by ``scaler`` using Gymnasium's TransformReward."""
+    return TransformReward(env, func=lambda r: r * scaler)

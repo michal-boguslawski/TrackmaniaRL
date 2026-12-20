@@ -74,9 +74,18 @@ class CNN(nn.Module):
                 )
             )
             in_dim = hidden_cfg.out_dim
-        output = nn.Linear(in_dim, self.cfg.out_dim)
-        layers.append(
-            init_layer(output, self.cfg.output_init_gain, self.cfg.output_init_bias)
+        output = nn.Linear(
+            in_dim, self.cfg.output_settings.out_dim, bias=self.cfg.output_settings.bias
+        )
+        layers.extend(
+            (
+                init_layer(
+                    output,
+                    self.cfg.output_settings.init_gain,
+                    self.cfg.output_settings.init_bias,
+                ),
+                make_activation(self.cfg.output_settings.activation),
+            )
         )
         self._network = nn.Sequential(*layers)
         logger.debug("Initialized %s", self)
@@ -84,7 +93,7 @@ class CNN(nn.Module):
     @property
     def out_dim(self) -> int:
         """Output feature dimension after final linear layer."""
-        return self.cfg.out_dim
+        return self.cfg.output_settings.out_dim
 
     def layer_parameter_groups(self) -> dict[str, list[nn.Parameter]]:
         """Group parameters per weighted layer, for layer-wise diagnostics.

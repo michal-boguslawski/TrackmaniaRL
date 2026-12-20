@@ -22,7 +22,7 @@ class Encoder(nn.Module):
         self.cnn = CNN(observation_dim, self.cfg.cnn)
 
         self.sequence_encoder = TemporalCNN1D(
-            self.cfg.stack_size, in_dim=self.cnn.out_dim, settings=self.cfg.temporal
+            in_dim=self.cnn.out_dim, settings=self.cfg.temporal
         )
         self.register_buffer(
             "_divisor", T.tensor(self.cfg.observation_divisor), persistent=False
@@ -49,15 +49,24 @@ class Encoder(nn.Module):
             features = self.cnn(normalized_frames)
         return features.float()
 
-    def aggregate(
-        self, feats: T.Tensor, mask: T.Tensor = None
-    ) -> T.Tensor:  # (B,T,D) -> (B,D), temporal only
+    def aggregate(self, feats: T.Tensor, mask: T.Tensor | None = None) -> T.Tensor:
+        """Mask padded frames and encode the temporal sequence.
+
+        Args:
+            feats: Frame features with shape ``(batch, seq, feature)``.
+            mask: Boolean mask with shape ``(batch, seq)`` marking frames to
+                zero out, or ``None`` to keep all frames.
+
+        Returns:
+            Aggregated features with shape ``(batch, out_dim)``.
+        """
         if mask is not None:
-            feats.masked_fill_(mask.unsqueeze(-1), 0.0)
+            # Out-of-place: CNN features may be an activation output needed by autograd.
+            feats = feats.masked_fill(mask.unsqueeze(-1), 0.0)
         return self.sequence_encoder(feats)
 
     def forward(
-        self, frames: T.Tensor, mask: T.Tensor = None
+        self, frames: T.Tensor, mask: T.Tensor | None = None
     ) -> T.Tensor:  # (B,T,H,W,C) -> (B,D), the training entry point
         B, T, H, W, C = frames.shape
         frames = frames.view(B * T, H, W, C)
@@ -67,7 +76,7 @@ class Encoder(nn.Module):
 
     @property
     def out_dim(self) -> int:
-        return self.cnn.out_dim
+        return self.sequence_encoder.out_dim
 
     @property
     def stack_size(self) -> int:

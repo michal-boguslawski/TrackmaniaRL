@@ -13,9 +13,7 @@ from rl_lib.envs.eval_env import eval_env_settings
 from rl_lib.envs.make_env import make_env
 from rl_lib.envs.settings.env import EnvironmentSettings
 from rl_lib.evaluation.inference import run_inference
-from rl_lib.evaluation.utils import (
-    prepare_results
-)
+from rl_lib.evaluation.utils import prepare_results
 from rl_lib.policy.policy import Policy
 from rl_lib.tracking.callbacks.background import SingleFlightWorker
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
@@ -102,7 +100,7 @@ class EvaluationCallback(Callback):
             summary = prepare_results(results, "eval/final")
             if summary:
                 self._logger.log_evaluation(summary)
-                self._logger.log_metrics(summary["summary"], step)
+                self._logger.log_metrics(summary["summary"])
 
         if self.cfg.stochastic_diagnostic:
             diagnostic_results = run_inference(

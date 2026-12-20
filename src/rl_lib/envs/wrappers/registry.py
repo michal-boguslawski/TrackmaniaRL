@@ -13,13 +13,13 @@ from gymnasium.wrappers import (
 )
 
 from rl_lib.envs.wrappers.action_couple import CoupledGasBrakeWrapper
+from rl_lib.envs.wrappers.finish_line_wrapper import FinishLineWrapper
 from rl_lib.envs.wrappers.off_track_penalty_wrapper import OffTrackPenaltyWrapper
 from rl_lib.envs.wrappers.off_track_termination_wrapper import (
     OffTrackTerminationWrapper,
 )
 from rl_lib.envs.wrappers.power_action_penalty import PowerActionPenaltyWrapper
-from rl_lib.envs.wrappers.reward_wrappers import RewardOnEpisodeEndWrapper
-from rl_lib.envs.wrappers.finish_line_wrapper import FinishLineWrapper
+from rl_lib.envs.wrappers.reward_wrappers import RewardOnEpisodeEndWrapper, reward_scale
 
 WRAPPERS_REGISTRY = {
     "grayscale": GrayscaleObservation,
@@ -33,4 +33,5 @@ WRAPPERS_REGISTRY = {
     "off_track_termination": OffTrackTerminationWrapper,
     "action_couple": CoupledGasBrakeWrapper,
     "power_action_penalty": PowerActionPenaltyWrapper,
+    "reward_scale": reward_scale,
 }

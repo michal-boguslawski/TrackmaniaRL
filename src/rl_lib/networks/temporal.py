@@ -7,10 +7,11 @@ via a single full-length Conv1d kernel, with optional LayerNorm.
 from logging import getLogger
 
 import torch as T
+import torch.nn.functional as F
 from torch import nn
 
 from rl_lib.networks.settings.temporal import TemporalSettings
-from rl_lib.networks.utils import split_parameter_groups
+from rl_lib.networks.utils import init_layer, make_activation, split_parameter_groups
 
 logger = getLogger(__name__)
 
@@ -28,37 +29,40 @@ class TemporalCNN1D(nn.Module):
         cfg (TemporalConfig): Configuration for output dim, bias, normalization.
     """
 
-    def __init__(self, stack_size: int, in_dim: int, settings: TemporalSettings):
+    def __init__(self, in_dim: int, settings: TemporalSettings):
         super().__init__()
-        self.stack_size = stack_size
         self.in_dim = in_dim
         self.cfg = settings
 
-        self._encoder = nn.Conv1d(
-            in_dim, self.cfg.out_dim, kernel_size=stack_size, bias=self.cfg.bias
+        self.left_padding = self.cfg.conv_layers[0].dilation * (
+            self.cfg.conv_layers[0].kernel_size - 1
         )
-        self._norm = (
-            nn.LayerNorm(
-                in_dim, eps=self.cfg.norm_eps, elementwise_affine=self.cfg.norm_affine
+
+        layers: list[nn.Module] = []
+
+        in_channels = in_dim
+        for layer_cfg in self.cfg.conv_layers:
+            conv = nn.Conv1d(
+                in_channels,
+                **layer_cfg.model_dump(
+                    exclude=["activation", "init_gain", "init_bias"]
+                ),
             )
-            if self.cfg.normalize_input
-            else nn.Identity()
-        )
-        self._out_norm = (
-            nn.LayerNorm(
-                self.cfg.out_dim,
-                eps=self.cfg.norm_eps,
-                elementwise_affine=self.cfg.norm_affine,
+            layers.extend(
+                (
+                    init_layer(conv, layer_cfg.init_gain, layer_cfg.init_bias),
+                    make_activation(layer_cfg.activation),
+                )
             )
-            if self.cfg.normalize_output
-            else nn.Identity()
-        )
+            in_channels = layer_cfg.out_channels
+
+        self._encoder = nn.Sequential(*layers)
         logger.debug("Initialized %s", self)
 
     @property
     def out_dim(self) -> int:
         """Output feature dimension after temporal encoding."""
-        return self.cfg.out_dim
+        return self.cfg.conv_layers[-1].out_channels
 
     def forward(self, x: T.Tensor) -> T.Tensor:
         """Encode sequence of features to fixed-size vector.
@@ -69,19 +73,16 @@ class TemporalCNN1D(nn.Module):
         Returns:
             Tensor of shape (batch, out_dim).
         """
-        x = self._norm(x)
-        x = x.permute(0, 2, 1)  # (batch, in_dim, stack_size) for Conv1d
-        x = self._encoder(x)  # (batch, out_dim, 1)
-        x = x.squeeze(-1)  # (batch, out_dim)
-        x = self._out_norm(x)
-        return x
+        x = x.transpose(1, 2)  # (batch, in_dim, stack_size) for Conv1d
+        x = F.pad(x, (self.left_padding, 0))
+        x = self._encoder(x)  # (batch, out_dim, x)
+        return x[..., -1]
 
     def __repr__(self) -> str:
         n_params = sum(p.numel() for p in super().parameters())
         cfg_fields = ", ".join(f"{k}={v}" for k, v in self.cfg.model_dump().items())
         return (
             f"{self.__class__.__name__}("
-            f"stack_size={self.stack_size}, "
             f"in_dim={self.in_dim}, "
             f"{cfg_fields}, "
             f"params={n_params:,})"
@@ -90,7 +91,6 @@ class TemporalCNN1D(nn.Module):
     def config(self) -> dict[str, int | str]:
         """Hyperparameters + param count, suitable for mlflow.log_params (with a prefix)."""
         return {
-            "stack_size": self.stack_size,
             "in_dim": self.in_dim,
             **self.cfg.model_dump(),
             "n_params": sum(p.numel() for p in super().parameters()),

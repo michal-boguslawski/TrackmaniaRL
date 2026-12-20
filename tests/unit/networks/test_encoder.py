@@ -2,6 +2,11 @@
 
 import torch as T
 
+from rl_lib.networks.encoder import Encoder
+from rl_lib.networks.settings.cnn import CNNSettings
+from rl_lib.networks.settings.encoder import EncoderConfig
+from rl_lib.networks.settings.layer import LinearLayerSettings
+
 
 def test_encoder_normalizes_raw_nhwc_observations(encoder, observations):
     frames = T.stack([observations(1, fill=0)[0], observations(1, fill=255)[0]])
@@ -24,3 +29,24 @@ def test_encoder_maps_frames_and_sequences_to_features(encoder, observations):
 
     assert frame_features.shape == (3, encoder.out_dim)
     assert sequence_features.shape == (1, encoder.out_dim)
+
+
+def test_aggregate_backpropagates_through_masked_relu_features(observations) -> None:
+    """Episode masking must not modify CNN activation outputs in-place."""
+    config = EncoderConfig(
+        cnn=CNNSettings(
+            output_settings=LinearLayerSettings(out_dim=16, activation="relu")
+        ),
+        stack_size=4,
+    )
+    encoder = Encoder(observation_dim=1, config=config)
+    frames = observations(2).unsqueeze(1).repeat(1, 4, 1, 1, 1)
+    mask = T.zeros(2, 4, dtype=T.bool)
+    mask[:, -1] = True
+
+    encoder(frames, mask).sum().backward()
+
+    gradients = [p.grad for p in encoder.cnn.parameters()]
+    assert all(gradient is not None for gradient in gradients)
+    assert all(T.isfinite(gradient).all() for gradient in gradients)
+    assert any(gradient.abs().sum() > 0 for gradient in gradients)

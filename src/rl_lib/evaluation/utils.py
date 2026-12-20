@@ -49,19 +49,31 @@ def prepare_results(
     if not results:
         return None
 
+    if len(results) == 1:
+        r = results[0]
+        return {
+            "episodes": {"length": r.length, "reward": r.reward},
+            "summary": {
+                f"{prefix}/reward": r.reward,
+                f"{prefix}/length": r.length,
+                f"{prefix}/win": r.win,
+            },
+        }
+
     summary: dict[str, float] = {
         f"{prefix}/episodes": float(len(results)),
         f"{prefix}/length_mean": mean(r.length for r in results),
         f"{prefix}/reward_mean": mean(r.reward for r in results),
-        f"{prefix}/reward_std": stdev(r.reward for r in results) if len(results) > 1 else 0.0,
+        f"{prefix}/reward_std": stdev(r.reward for r in results)
+        if len(results) > 1
+        else 0.0,
         f"{prefix}/reward_max": max(r.reward for r in results),
         f"{prefix}/reward_min": min(r.reward for r in results),
         f"{prefix}/win_rate": sum(r.win for r in results) / len(results),
     }
 
     episodes: list[EpisodeDict] = [
-        {"length": r.length, "reward": r.reward}
-        for r in results
+        {"length": r.length, "reward": r.reward} for r in results
     ]
 
     return {

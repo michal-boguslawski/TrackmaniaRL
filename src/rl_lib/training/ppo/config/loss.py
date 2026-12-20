@@ -1,7 +1,5 @@
 """Algorithm-specific loss settings."""
 
-from typing import Literal
-
 from pydantic import Field, FiniteFloat, PositiveFloat, model_validator
 
 from rl_lib.config_base import StrictModel

@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import torch as T
 from torch import nn
 
-
 from rl_lib.tracking.verbosity import Verbosity, as_verbosity
 from rl_lib.training.entropy import EntropyDecay
 from rl_lib.training.ppo.config.loss import (
@@ -15,8 +14,6 @@ from rl_lib.training.ppo.config.loss import (
 )
 from rl_lib.training.ppo.metrics.contexts import PPOUpdateContext
 from rl_lib.training.utils import has_base_dist
-
-
 
 
 @dataclass
@@ -95,10 +92,7 @@ class PPOLosses:
             ratio * advantages, clipped_ratio * advantages
         ).mean()
 
-        # mean_ref = (update_context.actions**2).mean()
-        # Zero represents no input for steering, gas, and brake
         actor_loss = surrogate_loss
-        # + actor_loss_cfg.mean_reg_coef * mean_ref
 
         return actor_loss
 
@@ -108,22 +102,26 @@ class PPOLosses:
         critic_loss_fn: nn.HuberLoss,
         update_context: PPOUpdateContext,
     ) -> T.Tensor:
-        """Compute critic loss and leave its diagnostic tensor on-device."""
         values = update_context.values
         old_values = update_context.old_values
         returns = update_context.returns
+
         assert values.shape == old_values.shape == returns.shape
-        value_clip_epsilon = critic_loss_cfg.value_clip_epsilon
-        clipped_values = (
-            old_values
-            + (values - old_values).clamp(-value_clip_epsilon, value_clip_epsilon)
-            if value_clip_epsilon
-            else values
-        )
+
         loss_unclipped = critic_loss_fn(values, returns)
+
+        epsilon = critic_loss_cfg.value_clip_epsilon
+        if epsilon is None:
+            return loss_unclipped.mean()
+
+        clipped_values = old_values + (values - old_values).clamp(
+            min=-epsilon,
+            max=epsilon,
+        )
+
         loss_clipped = critic_loss_fn(clipped_values, returns)
-        critic_loss = T.maximum(loss_unclipped, loss_clipped).mean()
-        return critic_loss
+
+        return T.maximum(loss_unclipped, loss_clipped).mean()
 
     @staticmethod
     def entropy_loss(update_context: PPOUpdateContext) -> T.Tensor:

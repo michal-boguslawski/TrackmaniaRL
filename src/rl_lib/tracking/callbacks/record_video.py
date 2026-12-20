@@ -4,9 +4,9 @@ from functools import partial
 from logging import getLogger
 from typing import Any
 
+import gymnasium as gym
 import torch as T
 from gymnasium.vector import AutoresetMode, VectorEnv
-import gymnasium as gym
 
 from rl_lib.envs.eval_env import eval_env_settings
 from rl_lib.envs.make_env import make_env
@@ -126,7 +126,7 @@ class RecordVideoCallback(Callback):
         )
         if not recorder:
             return
-        
+
         video_path = stop_video_recording(recorder)
 
         logger.debug(f"Video saved in {video_path}")

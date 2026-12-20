@@ -22,9 +22,9 @@ import signal
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from gymnasium.spaces import Box
 import numpy as np
 import torch as T
+from gymnasium.spaces import Box
 
 from rl_lib.device import resolve_device
 from rl_lib.envs.make_env import make_env

@@ -167,7 +167,7 @@ class VerbosityMetricsSink(MetricsSink):
         self.sink = sink
         self.verbosity = as_verbosity(verbosity)
 
-    def log_metrics(self, metrics: dict[str, float], step: int) -> None:
+    def log_metrics(self, metrics: dict[str, float], step: int | None = None) -> None:
         """Forward only the metrics allowed at this verbosity."""
         selected = filter_metrics(metrics, self.verbosity)
         if selected:

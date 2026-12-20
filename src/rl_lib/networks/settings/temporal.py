@@ -1,9 +1,10 @@
 from pydantic import (
+    Field,
     PositiveFloat,
-    PositiveInt,
 )
 
 from rl_lib.config_base import StrictModel
+from rl_lib.networks.settings.layer import ConvLayerSettings
 
 
 class TemporalSettings(StrictModel):
@@ -18,9 +19,13 @@ class TemporalSettings(StrictModel):
         norm_affine: LayerNorm learnable affine parameters.
     """
 
-    out_dim: PositiveInt = 256
-    normalize_input: bool = True
-    normalize_output: bool = True
-    bias: bool = True
+    conv_layers: list[ConvLayerSettings] = Field(
+        default_factory=lambda: [
+            ConvLayerSettings(out_channels=128, kernel_size=3),
+            ConvLayerSettings(out_channels=128, kernel_size=3),
+        ]
+    )
+    normalize_input: bool = False
+    normalize_output: bool = False
     norm_eps: PositiveFloat = 1e-5
     norm_affine: bool = True
