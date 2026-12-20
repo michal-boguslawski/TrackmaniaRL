@@ -1,7 +1,7 @@
 """Temporal encoder: 1D convolution over stacked feature sequences.
 
 Reduces a (batch, stack_size, feature_dim) sequence to (batch, out_dim)
-via a single full-length Conv1d kernel, with optional LayerNorm.
+via causal left-padded Conv1d layers, keeping the last time step.
 """
 
 from logging import getLogger
@@ -17,16 +17,16 @@ logger = getLogger(__name__)
 
 
 class TemporalCNN1D(nn.Module):
-    """1D convolution over temporal feature sequences.
+    """Causal 1D convolution over temporal feature sequences.
 
-    Uses a kernel of size `stack_size` to collapse the sequence dimension
-    in one step. Input normalization and output normalization are optional
-    LayerNorm layers.
+    Each Conv1d layer is left-padded by ``dilation * (kernel_size - 1)`` so
+    that, with stride 1, the temporal length is preserved at every layer. The
+    last time step is returned, which makes the output depend only on current
+    and past frames (no lookahead).
 
     Attributes:
-        stack_size (int): Number of frames in the input sequence (kernel size).
         in_dim (int): Input feature dimension per frame.
-        cfg (TemporalConfig): Configuration for output dim, bias, normalization.
+        cfg (TemporalSettings): Configuration for the convolution stack.
     """
 
     def __init__(self, in_dim: int, settings: TemporalSettings):
@@ -34,29 +34,28 @@ class TemporalCNN1D(nn.Module):
         self.in_dim = in_dim
         self.cfg = settings
 
-        self.left_padding = self.cfg.conv_layers[0].dilation * (
-            self.cfg.conv_layers[0].kernel_size - 1
-        )
-
+        self._paddings: list[int] = []
         layers: list[nn.Module] = []
 
         in_channels = in_dim
         for layer_cfg in self.cfg.conv_layers:
+            self._paddings.append(layer_cfg.dilation * (layer_cfg.kernel_size - 1))
             conv = nn.Conv1d(
                 in_channels,
                 **layer_cfg.model_dump(
-                    exclude=["activation", "init_gain", "init_bias"]
+                    exclude=["activation", "init_gain", "init_bias", "padding"]
                 ),
+                padding=0,
             )
-            layers.extend(
-                (
+            layers.append(
+                nn.Sequential(
                     init_layer(conv, layer_cfg.init_gain, layer_cfg.init_bias),
                     make_activation(layer_cfg.activation),
                 )
             )
             in_channels = layer_cfg.out_channels
 
-        self._encoder = nn.Sequential(*layers)
+        self._encoder = nn.ModuleList(layers)
         logger.debug("Initialized %s", self)
 
     @property
@@ -68,14 +67,16 @@ class TemporalCNN1D(nn.Module):
         """Encode sequence of features to fixed-size vector.
 
         Args:
-            x: Tensor of shape (batch, stack_size, in_dim).
+            x (T.Tensor): Frame features with shape ``(batch, stack_size, in_dim)``.
 
         Returns:
-            Tensor of shape (batch, out_dim).
+            T.Tensor: Encoded features with shape ``(batch, out_dim)``.
         """
         x = x.transpose(1, 2)  # (batch, in_dim, stack_size) for Conv1d
-        x = F.pad(x, (self.left_padding, 0))
-        x = self._encoder(x)  # (batch, out_dim, x)
+        for left_padding, layer in zip(self._paddings, self._encoder, strict=True):
+            if left_padding:
+                x = F.pad(x, (left_padding, 0))
+            x = layer(x)
         return x[..., -1]
 
     def __repr__(self) -> str:
