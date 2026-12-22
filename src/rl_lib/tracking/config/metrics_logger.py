@@ -26,6 +26,7 @@ class TrackingSettings(StrictModel):
 
     console: bool = True
     mlflow: bool = True
+    mlflow_tracking_uri: str | None = None
     experiment_name: str | None = None
     run_name: str | None = None
     log_system_metrics: bool = True

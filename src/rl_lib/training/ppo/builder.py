@@ -1,11 +1,10 @@
 # training/ppo/builder.py
 import torch as T
 
-from rl_lib.checkpoint_loaders import load_pretrained
+from rl_lib.checkpoints.base import CheckpointLoader
 from rl_lib.networks.actor import Actor
 from rl_lib.networks.critic import VCritic
 from rl_lib.networks.encoder import Encoder
-from rl_lib.policy.history import History
 from rl_lib.policy.policy import Policy
 from rl_lib.training.base import BuildContext
 from rl_lib.training.ppo.config.network import PPONetworkConfig
@@ -14,40 +13,49 @@ from rl_lib.training.ppo.modules import ActorCritic
 from rl_lib.training.ppo.trainer import PPOTrainer
 
 
-def build_ppo(ctx: BuildContext) -> tuple[Policy, PPOTrainer]:
-    cfg, device = ctx.config, ctx.device
-    network_settings = cfg.algorithm.network
-    assert isinstance(network_settings, PPONetworkConfig)
+def build_ppo_actor_critic(
+    ctx: BuildContext,
+    checkpoint_loader: CheckpointLoader | None = None,
+    device: T.device | None = None,
+) -> ActorCritic:
+    """Build the actor-critic network for PPO."""
+    cfg = ctx.config.algorithm.network
+    device = device or ctx.device
 
-    # 1. construct
+    assert isinstance(cfg, PPONetworkConfig)
     encoder = Encoder(
         observation_dim=ctx.obs_shape[-1],
-        config=network_settings.encoder,
+        config=cfg.encoder,
         # cnn_autocast_dtype=cfg.run.cnn_autocast,
     ).to(device)
+
+    if device and device.type == "cuda" and ctx.config.run.channels_last:
+        encoder.cnn.to(memory_format=T.channels_last)
+
     actor = Actor(
         action_dim=ctx.action_space.shape[0],
         in_dim=encoder.out_dim,
-        settings=network_settings.actor,
+        settings=cfg.actor,
         action_low=ctx.action_space.low,
         action_high=ctx.action_space.high,
     ).to(device)
-    critic = VCritic(encoder.out_dim, network_settings.critic).to(device)
-    modules = ActorCritic(
-        encoder, actor, critic
-    )  # nn.Module container, owns the parameters
+    critic = VCritic(encoder.out_dim, cfg.critic).to(device)
+    modules = ActorCritic(encoder, actor, critic)
 
-    # 2. prepare weights, before anything copies or wraps them
-    # load_pretrained(modules, cfg.run, device)
-    if device.type == "cuda" and cfg.run.channels_last:
-        encoder.cnn.to(memory_format=T.channels_last)
+    if checkpoint_loader is not None:
+        modules = checkpoint_loader.load(modules, device=device)
 
-    # 3. build consumers, both from the same objects
-    policy = Policy(
-        encoder,
-        actor,
-        History(encoder.stack_size),
-    )
+    return modules
+
+
+def build_ppo(
+    ctx: BuildContext, checkpoint_loader: CheckpointLoader | None = None
+) -> tuple[Policy, PPOTrainer]:
+    cfg = ctx.config
+
+    modules = build_ppo_actor_critic(ctx, checkpoint_loader=checkpoint_loader)
+
+    policy = Policy.from_actor_critic(modules)
     trainer = PPOTrainer(
         modules,
         cfg.algorithm.trainer,

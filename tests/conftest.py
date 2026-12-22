@@ -11,9 +11,9 @@ from rl_lib.networks.critic import VCritic
 from rl_lib.networks.encoder import Encoder
 from rl_lib.networks.settings.actor import ActorSettings
 from rl_lib.networks.settings.cnn import CNNSettings
+from rl_lib.networks.settings.critic import VCriticSettings
 from rl_lib.networks.settings.encoder import EncoderConfig
 from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
-from rl_lib.networks.settings.critic import VCriticSettings
 from rl_lib.networks.settings.temporal import TemporalSettings
 from rl_lib.policy.history import History
 from rl_lib.policy.policy import Policy
@@ -77,7 +77,7 @@ def critic() -> VCritic:
 @pytest.fixture
 def policy(encoder: Encoder, actor: Actor) -> Policy:
     """Build the current stateful policy API."""
-    return Policy(encoder=encoder, actor=actor, history=History(encoder.stack_size))
+    return Policy(encoder=encoder, actor=actor)
 
 
 @pytest.fixture

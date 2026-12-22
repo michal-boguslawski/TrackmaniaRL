@@ -8,6 +8,7 @@ from pydantic import Field, PositiveInt
 
 from rl_lib.config_base import StrictModel
 from rl_lib.envs.settings.env import EnvironmentSettings
+from rl_lib.serialization.yaml import YamlModelSerializer
 from rl_lib.tracking.config.metrics_logger import TrackingSettings
 from rl_lib.training.ppo.config.algorithm import PPOAlgorithmConfig
 
@@ -45,15 +46,5 @@ class RunConfig(StrictModel):
 def load_config(path: str) -> RunConfig:
     """Load and validate a training configuration from YAML."""
     config_path = Path("src") / "rl_lib" / path
-    try:
-        with config_path.open("rt", encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
-    except OSError as exc:
-        raise ValueError(f"Cannot read config file {config_path}: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML in {config_path}: {exc}") from exc
-    if raw is None:
-        raw = {}
-    if not isinstance(raw, dict):
-        raise TypeError(f"Config file {config_path} must contain a YAML mapping")
-    return RunConfig.model_validate(raw)
+    serializer = YamlModelSerializer(RunConfig)
+    return serializer.load(config_path)

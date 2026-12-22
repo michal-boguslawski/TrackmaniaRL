@@ -10,6 +10,7 @@ from rl_lib.networks.actor import Actor
 from rl_lib.networks.encoder import Encoder
 from rl_lib.policy.history import History
 from rl_lib.policy.masks import episode_mask
+from rl_lib.training.ppo.modules import ActorCritic
 
 
 class Policy:
@@ -20,17 +21,16 @@ class Policy:
     inference.
     """
 
-    def __init__(self, encoder: Encoder, actor: Actor, history: History) -> None:
+    def __init__(self, encoder: Encoder, actor: Actor) -> None:
         """Initialize a policy.
 
         Args:
             encoder: Image and temporal feature encoder.
             actor: Action-distribution network.
-            history: Mutable per-environment temporal state.
         """
         self._encoder = encoder
         self._actor = actor
-        self._history = history
+        self._history = History(encoder.stack_size)
 
     def encode(self, obs: T.Tensor, done: T.Tensor) -> T.Tensor:
         """Encode observations and append frame features to temporal history.
@@ -155,9 +155,20 @@ class Policy:
         return Policy(
             encoder=encoder,
             actor=actor,
-            history=self._history.copy(),
         )
 
     def reset(self) -> None:
         """Clear the policy's temporal history."""
         self._history.reset()
+
+    @classmethod
+    def from_actor_critic(cls, modules: ActorCritic) -> Policy:
+        """Create a policy from an actor-critic network.
+
+        Args:
+            modules: ActorCritic object
+
+        Returns:
+            A policy with independent encoder, actor, and history objects.
+        """
+        return cls(encoder=modules.encoder, actor=modules.actor)

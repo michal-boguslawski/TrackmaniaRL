@@ -58,92 +58,6 @@ def _train() -> None:
     train(config_path)
 
 
-def _evaluate() -> None:
-    """Run evaluation of local checkpoint or MLflow model."""
-    from rl_lib.evaluation import evaluate_checkpoint, evaluate_mlflow
-    from rl_lib.run_config import load_config
-    from rl_lib.tracking.sinks.local_sink import LocalMetricsSink
-
-    source = _ask("Model source: 1 local checkpoint, 2 MLflow", "1")
-    episodes = _positive_int("Number of episodes", "5")
-    num_envs = _positive_int("Number of evaluation environments")
-    record_video = _ask("Record video? (y/N)", "N").lower() in {"y", "yes"}
-    metrics_loggers = [LocalMetricsSink()]
-
-    if source == "1":
-        config_path = _ask("Config", DEFAULT_CONFIG)
-        checkpoint_path = _ask("Checkpoint path")
-        while not checkpoint_path:
-            logger.warning("Please enter a checkpoint path.")
-            checkpoint_path = _ask("Checkpoint path")
-        evaluate_checkpoint(
-            config_path,
-            checkpoint_path,
-            episodes=episodes,
-            record_video=record_video,
-            num_envs=num_envs,
-            metrics_loggers=metrics_loggers,
-        )
-        return
-
-    if source == "2":
-        experiment_default = "CarRacing-v3"
-        try:
-            experiment_default = load_config(DEFAULT_CONFIG).experiment_name
-        except ValueError:
-            logger.debug(
-                "Default config unavailable; using the default experiment name"
-            )
-        experiment_name = _ask("MLflow experiment", experiment_default)
-        run_id = (
-            _ask("MLflow run ID / URI (blank to choose from available models)") or None
-        )
-        checkpoint_step = _nonnegative_int(
-            "Checkpoint step (blank to evaluate final model)", allow_blank=True
-        )
-        evaluate_mlflow(
-            run_id=run_id,
-            experiment_name=experiment_name,
-            checkpoint_step=checkpoint_step,
-            episodes=episodes,
-            num_envs=num_envs,
-            record_video=record_video,
-            metrics_loggers=metrics_loggers,
-            input_fn=_prompt_for_input,
-        )
-        return
-
-    raise ValueError("Choose model source 1 (local checkpoint) or 2 (MLflow)")
-
-
-def _positive_int(prompt: str, default: str | None = None) -> int:
-    """Prompt for positive integer with validation."""
-    while True:
-        raw = _ask(prompt, default)
-        try:
-            value = int(raw)
-            if value < 1:
-                raise ValueError
-            return value
-        except ValueError:
-            logger.warning("Enter a positive whole number for %s.", prompt.lower())
-
-
-def _nonnegative_int(prompt: str, allow_blank: bool = False) -> int | None:
-    """Prompt for a non-negative integer, optionally accepting blank input."""
-    while True:
-        raw = _ask(prompt)
-        if allow_blank and not raw:
-            return None
-        try:
-            value = int(raw)
-            if value < 0:
-                raise ValueError
-            return value
-        except ValueError:
-            logger.warning("Enter a non-negative whole number for %s.", prompt.lower())
-
-
 def _configure_logging() -> None:
     """Configure root logging for the interactive session.
 
@@ -164,7 +78,7 @@ def _configure_logging() -> None:
 def main() -> None:
     """Interactive entry point for training and checkpoint evaluation."""
     _configure_logging()
-    actions = {"1": ("Train PPO", _train), "2": ("Evaluate checkpoint", _evaluate)}
+    actions = {"1": ("Train PPO", _train)}
     while True:
         print("\nrl-lib")
         for key, (label, _) in actions.items():

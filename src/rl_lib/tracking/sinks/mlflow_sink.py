@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Self
 
 import mlflow
-from mlflow.pytorch import log_model as log_pytorch_model
-from mlflow.pytorch import SERIALIZATION_FORMAT_PICKLE
 import torch
 from mlflow.entities import Metric
+from mlflow.pytorch import SERIALIZATION_FORMAT_PICKLE
+from mlflow.pytorch import log_model as log_pytorch_model
 from mlflow.tracking import MlflowClient
 
 from rl_lib.tracking.artifacts import normalize_artifact_path
@@ -25,7 +25,10 @@ from rl_lib.tracking.sinks.base import MetricsSink
 from rl_lib.tracking.utils import run_status_for_exception
 
 
-def mlflow_run_writer(run_id: str) -> MetricWriter:
+def mlflow_run_writer(
+    run_id: str,
+    tracking_uri: str | None = None,
+) -> MetricWriter:
     """Build a metric writer bound to an explicit MLflow run ID.
 
     The returned function uses ``MlflowClient.log_batch`` instead of the
@@ -37,7 +40,7 @@ def mlflow_run_writer(run_id: str) -> MetricWriter:
     Returns:
         Worker-compatible metric writer.
     """
-    client = MlflowClient()
+    client = MlflowClient(tracking_uri)
 
     def write_metrics(
         metrics: dict[str, float], step: int | None, timestamp_ms: int
@@ -74,6 +77,7 @@ class MLflowMetricsSink(MetricsSink):
     def __init__(
         self,
         experiment_name: str = "MLflow Quickstart",
+        tracking_uri: str | None = None,
         run_name: str | None = None,
         tags: dict[str, str] | None = None,
         registered_model_name: str | None = None,
@@ -97,7 +101,7 @@ class MLflowMetricsSink(MetricsSink):
             run_name=run_name, tags=tags, log_system_metrics=log_system_metrics
         )
         self._run_id = self._run.info.run_id
-        self._client = MlflowClient()
+        self._client = MlflowClient(tracking_uri)
         self._closed = False
 
     @property

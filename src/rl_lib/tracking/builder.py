@@ -4,6 +4,7 @@ from types import TracebackType
 from typing import Self
 
 import torch as T
+from mlflow import set_tracking_uri
 from torch import nn
 
 from rl_lib.envs.settings.env import EnvironmentSettings
@@ -63,13 +64,14 @@ def _build_mlflow_metrics_sink(
     """Create the MLflow sink for this run."""
     sink = MLflowMetricsSink(
         experiment_name=run_paths.experiment,
+        tracking_uri=tracking_settings.mlflow_tracking_uri,
         run_name=run_paths.session_id,
         tags={"algorithm": run_paths.algorithm} if run_paths.algorithm else None,
         log_system_metrics=tracking_settings.log_system_metrics,
     )
     metrics_sink = AsyncMetricsSink(
         sink,
-        writer=mlflow_run_writer(sink.run_id),
+        writer=mlflow_run_writer(sink.run_id, tracking_settings.mlflow_tracking_uri),
         maxsize=tracking_settings.async_io.metrics.maxsize,
         sync=not tracking_settings.async_io.metrics.enabled,
     )
@@ -126,6 +128,8 @@ def build_metrics_logger(
     metrics_logger = CompositeMetricsLogger()
     with _MetricsLoggerBuildGuard(metrics_logger) as guard:
         if tracking_settings.mlflow:
+            if tracking_settings.mlflow_tracking_uri:
+                set_tracking_uri(tracking_settings.mlflow_tracking_uri)
             metrics_logger.add_sink(
                 _build_mlflow_metrics_sink(tracking_settings, run_paths=run_paths)
             )

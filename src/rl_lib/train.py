@@ -89,7 +89,7 @@ def run_training(
         )
     )
     logger = logging.getLogger(__name__)
-    device = resolve_device(config)
+    device = resolve_device(config.run.device)
     _seed_everything(config.run.seed)
     gc.collect()
     # if device.type == "cuda":
