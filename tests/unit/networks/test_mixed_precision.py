@@ -21,11 +21,16 @@ def test_bf16_cnn_autocast_requires_cuda():
     reason="requires CUDA BF16 support",
 )
 def test_encoder_cnn_features_are_cast_back_to_fp32(encoder_config):
-    encoder = Encoder(
-        observation_dim=1,
-        config=encoder_config,
-        cnn_autocast_dtype=T.bfloat16,
-    ).cuda().eval()
+    encoder = (
+        Encoder(
+            action_dim=3,
+            observation_dim=1,
+            config=encoder_config,
+            cnn_autocast_dtype=T.bfloat16,
+        )
+        .cuda()
+        .eval()
+    )
     observations = T.randint(0, 256, (4, 96, 96, 1), dtype=T.uint8, device="cuda")
 
     with T.no_grad():

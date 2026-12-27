@@ -8,17 +8,19 @@ import torch as T
 
 from rl_lib.networks.actor import Actor
 from rl_lib.networks.encoder import Encoder
+from rl_lib.networks.temporal import TemporalEncoderOutput
 from rl_lib.policy.history import History
 from rl_lib.policy.masks import episode_mask
 from rl_lib.training.ppo.modules import ActorCritic
 
 
 class Policy:
-    """Select actions using encoder, actor, and per-environment history.
+    """Select actions using encoder, actor, and per-environment temporal state.
 
-    The encoder and actor are normally shared with PPO's training modules.
-    :meth:`fork` creates an independent snapshot suitable for concurrent
-    inference.
+    Maintains a frame history for ``conv1d`` encoders and a recurrent hidden
+    state plus previous action for ``gru`` encoders. The encoder and actor are
+    normally shared with PPO's training modules; :meth:`fork` creates an
+    independent copy suitable for concurrent inference.
     """
 
     def __init__(self, encoder: Encoder, actor: Actor) -> None:
@@ -30,63 +32,104 @@ class Policy:
         """
         self._encoder = encoder
         self._actor = actor
-        self._history = History(encoder.stack_size)
+        self._history = History(encoder.stack_size) if encoder.stack_size > 1 else None
+        self._hidden_state: T.Tensor | None = None
+        self._prev_action: T.Tensor | None = None
 
-    def encode(self, obs: T.Tensor, done: T.Tensor) -> T.Tensor:
+    def encode(
+        self,
+        obs: T.Tensor,
+        done: T.Tensor,
+        h: T.Tensor | None = None,
+        prev_action: T.Tensor | None = None,
+    ) -> TemporalEncoderOutput:
         """Encode observations and append frame features to temporal history.
 
+        When ``encoder.stack_size == 1``, no frame history is maintained and
+        the single-frame path is used.
+
         Args:
-            obs: Raw uint8 observations with shape
+            obs (T.Tensor): Raw uint8 observations with shape
                 ``(batch, height, width, channel)``.
-            done: Episode-start flags with shape ``(batch,)``.
+            done (T.Tensor): Episode-start flags with shape ``(batch,)``.
+            h (T.Tensor | None): Recurrent hidden state with shape
+                ``(num_layers, batch, out_dim)``, or ``None`` for the conv1d
+                encoder.
+            prev_action (T.Tensor | None): Previous action with shape
+                ``(batch, 1, action_dim)`` for GRU encoders with
+                ``use_prev_action`` enabled, or ``None``.
 
         Returns:
-            Aggregated temporal features with shape ``(batch, feature)``.
+            TemporalEncoderOutput: Encoded features with shape
+                ``(batch, out_dim)`` and the updated recurrent hidden state
+                (or ``None`` for the conv1d encoder).
         """
         features = self._encoder.frame_features(obs)
+        if self._history is None:
+            return self._encoder.aggregate(
+                feats=features,
+                mask=done.unsqueeze(1),
+                h=h,
+                prev_action=prev_action,
+            )
+
         self._history.push(features, done)
         windowed_features, windowed_done = self._history.peek()
 
         temporal = self._encoder.aggregate(
-            windowed_features,
-            episode_mask(windowed_done),
+            feats=windowed_features,
+            mask=episode_mask(windowed_done),
+            h=h,
+            prev_action=prev_action,
         )
         return temporal
 
     def encode_successor(
         self,
         final_obs: T.Tensor,
-        truncated_indices: T.Tensor,
-    ) -> T.Tensor:
-        """Encode truncated successor observations without advancing history.
+        truncated: T.Tensor,
+    ) -> TemporalEncoderOutput:
+        """Encode truncated successor observations without advancing policy state.
 
         Args:
-            final_obs: Raw successor observations with shape
-                ``(batch, height, width, channel)``.
-            truncated_indices: Indices selecting environments that truncated.
+            final_obs (T.Tensor): Raw successor observations for the truncated
+                environments with shape
+                ``(num_truncated, height, width, channel)``.
+            truncated (T.Tensor): Boolean vector selecting the environments
+                that truncated, with shape ``(num_envs,)``.
 
         Returns:
-            Aggregated successor features with shape ``(batch, feature)``.
+            TemporalEncoderOutput: Successor features with shape
+                ``(num_truncated, out_dim)`` and, for GRU encoders, the hidden
+                state corresponding to the selected environments.
         """
-        history = self._history.select(truncated_indices)
 
         features = self._encoder.frame_features(final_obs)
+        if self._history is None:
+            return self._encoder.aggregate(
+                feats=features,
+                # mask=truncated,
+                h=self._hidden_state[:, truncated],
+                prev_action=self._prev_action[truncated],
+            )
 
-        history.push(
-            features,
-            T.zeros(
-                features.shape[0],
-                dtype=T.bool,
-                device=features.device,
-            ),
+        windowed_features, _ = self._history.peek()
+
+        windowed_features = T.concat(
+            [windowed_features[:, 1:], features.unsqueeze(1)], dim=1
         )
+        # history.push(
+        #     features,
+        #     T.zeros(
+        #         features.shape[0],
+        #         dtype=T.bool,
+        #         device=features.device,
+        #     ),
+        # )
 
-        windowed_features, windowed_done = history.peek()
+        # windowed_features, windowed_done = history.peek()
 
-        return self._encoder.aggregate(
-            windowed_features,
-            episode_mask(windowed_done),
-        )
+        return self._encoder.aggregate(windowed_features[truncated])
 
     def eval(self) -> None:
         """Set the encoder and actor to evaluation mode."""
@@ -114,41 +157,74 @@ class Policy:
         """Choose actions and return replay data.
 
         Args:
-            obs: Raw uint8 observations with shape
+            obs (T.Tensor): Raw uint8 observations with shape
                 ``(batch, height, width, channel)``.
-            done: Episode-start flags with shape ``(batch,)``.
-            temperature: Optional actor-distribution temperature.
-            deterministic: Use the action mean instead of sampling.
+            done (T.Tensor): Episode-start flags with shape ``(batch,)``.
+            temperature (float | None): Optional actor-distribution temperature.
+            deterministic (bool): Use the action mean instead of sampling.
 
         Returns:
-            Actions and a mapping containing log probabilities and temporal
-            features.
+            tuple[T.Tensor, dict[str, T.Tensor]]: Actions with shape
+                ``(batch, action_dim)`` and extras containing ``log_probs``
+                with shape ``(batch, action_dim)``, ``temporal`` features with
+                shape ``(batch, out_dim)``, ``hidden_state`` with shape
+                ``(num_layers, batch, out_dim)`` (or ``None`` for conv1d), and
+                ``prev_action`` with shape ``(batch, 1, action_dim)``.
         """
-        with T.no_grad():
-            temporal = self.encode(obs, done)
+        if self._prev_action is None:
+            self._prev_action = T.zeros(
+                obs.shape[0],
+                self._actor.action_dim,
+                device=obs.device,
+            )
+        prev_action = self._prev_action.masked_fill(done.unsqueeze(-1), 0.0).unsqueeze(
+            1
+        )
 
-            action_dist, action = self._actor(temporal, temperature)
+        hidden_state = self._hidden_state
+        if hidden_state is not None:
+            hidden_state = hidden_state.masked_fill(
+                done.unsqueeze(0).unsqueeze(-1), 0.0
+            )
+
+        with T.no_grad():
+            temporal = self.encode(obs, done, h=hidden_state, prev_action=prev_action)
+
+            action_dist, action = self._actor(temporal.features, temperature)
 
         if not deterministic:
             action = action_dist.sample()
 
         log_probs = action_dist.log_prob(action)
+
+        if hidden_state is None and temporal.hidden_state is not None:
+            hidden_state = T.zeros_like(temporal.hidden_state)
+
         extras = {
             "log_probs": log_probs,
-            "temporal": temporal,
+            "temporal": temporal.features,
+            "hidden_state": hidden_state,
+            "prev_action": prev_action,
         }
+
+        self._hidden_state = temporal.hidden_state
+        self._prev_action = action.clone().detach()
+
         return (action, extras)
 
     def fork(self) -> Policy:
-        """Create an independent model and history snapshot for inference.
+        """Create an independent model snapshot for inference.
 
         Module weights and buffers are deep-copied synchronously on the calling
         thread, before the returned policy can be used by a background worker.
-        The temporal history is copied as well, so subsequent optimizer updates,
-        mode changes, and history pushes cannot affect either policy.
+        The temporal frame history and recurrent state are not copied; the
+        returned policy starts with fresh empty history and hidden state, so
+        subsequent optimizer updates and mode changes cannot affect either
+        policy.
 
         Returns:
-            A policy with independent encoder, actor, and history objects.
+            A policy with independent encoder and actor weights and fresh
+            temporal state.
         """
         # Deep-copy together to preserve any parameter sharing between modules.
         encoder, actor = deepcopy((self._encoder, self._actor))
@@ -158,17 +234,22 @@ class Policy:
         )
 
     def reset(self) -> None:
-        """Clear the policy's temporal history."""
-        self._history.reset()
+        """Clear the policy's temporal history and recurrent state."""
+        if self._history:
+            self._history.reset()
+        self._hidden_state = None
+        self._prev_action = None
 
     @classmethod
     def from_actor_critic(cls, modules: ActorCritic) -> Policy:
         """Create a policy from an actor-critic network.
 
         Args:
-            modules: ActorCritic object
+            modules (ActorCritic): Network supplying the shared encoder and
+                actor.
 
         Returns:
-            A policy with independent encoder, actor, and history objects.
+            A policy wrapping ``modules``' encoder and actor with fresh
+            temporal history and recurrent state.
         """
         return cls(encoder=modules.encoder, actor=modules.actor)

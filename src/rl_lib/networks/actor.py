@@ -55,7 +55,7 @@ class Actor(nn.Module):
     Attributes:
         action_dim (int): Dimensionality of the action space.
         in_dim (int): Input feature dimension from temporal encoder.
-        cfg (ActorConfig): Configuration for hidden layers, init, bounds.
+        cfg (ActorSettings): Configuration for hidden layers, init, bounds.
     """
 
     def __init__(
@@ -65,12 +65,36 @@ class Actor(nn.Module):
         settings: ActorSettings,
         action_low: list[float] | np.ndarray | None = None,
         action_high: list[float] | np.ndarray | None = None,
+        *args,
+        **kwargs,
     ):
+        """Initialize the MLP and affine action bounds.
+
+        Args:
+            action_dim (int): Dimensionality of the action space.
+            in_dim (int): Input feature dimension from the temporal encoder.
+            settings (ActorSettings): Actor architecture and Beta settings.
+            action_low (list[float] | np.ndarray | None): Lower action bounds
+                with length ``action_dim``.
+            action_high (list[float] | np.ndarray | None): Upper action bounds
+                with length ``action_dim``.
+            *args: Ignored; accepted for the shared network factory.
+            **kwargs: Ignored; accepted for the shared network factory.
+
+        Raises:
+            ValueError: If action bounds do not both have length ``action_dim``,
+                or if ``concentration_offset`` is a list of the wrong length.
+        """
         super().__init__()
         self.action_dim = action_dim
         self.in_dim = in_dim
         self.cfg = settings
-        if action_low is None or action_high is None or len(action_low) != action_dim or len(action_high) != action_dim:
+        if (
+            action_low is None
+            or action_high is None
+            or len(action_low) != action_dim
+            or len(action_high) != action_dim
+        ):
             raise ValueError(
                 f"actor action bounds must each have action_dim={action_dim} values; "
                 f"got {len(action_low) if action_low else 0} and {len(action_high) if action_high else 0}"
@@ -121,17 +145,7 @@ class Actor(nn.Module):
     def _distribution(
         self, alpha: T.Tensor, beta: T.Tensor
     ) -> tuple[Distribution, T.Tensor]:
-        """Construct Beta distribution and compute mean action.
-
-        Args:
-            x: Input tensor of shape (batch, in_dim).
-            temperature: Temperature scaling for concentration parameters.
-                Higher temperature -> more concentrated (deterministic) distribution.
-
-        Returns:
-            Tuple of (TransformedDistribution, mean_action) where mean_action
-            is the affine-transformed Beta mean.
-        """
+        """Construct the affine-transformed Beta distribution and its mean action."""
         base_dist = Beta(alpha, beta)
         # A Beta sample can round to 0/1 after the affine map in float32. Clamp
         # the inverse in that case so replayed log-probs stay finite.
@@ -143,18 +157,20 @@ class Actor(nn.Module):
     def forward(
         self, x: T.Tensor, temperature: float | None = None
     ) -> tuple[Distribution, T.Tensor]:
-        """Stochastic forward pass: sample from Beta distribution.
+        """Map features to an affine-transformed Beta action distribution.
 
         Args:
-            x: Input tensor of shape (batch, in_dim).
-            temperature: Sampling temperature. Defaults to config.default_temperature.
-                Must be > 0 for stochastic evaluation.
+            x (T.Tensor): Input features with shape ``(batch, in_dim)``.
+            temperature (float | None): Positive divisor for the Beta
+                concentration parameters; lower values make the distribution
+                more concentrated. Defaults to 1.0.
 
         Returns:
-            Tuple of (action_distribution, action_mean).
+            tuple[Distribution, T.Tensor]: Action distribution and its mean
+                with shape ``(batch, action_dim)``.
 
         Raises:
-            ValueError: If temperature <= 0.
+            ValueError: If ``temperature <= 0``.
         """
         # temperature = temperature or 1
         if temperature is None:

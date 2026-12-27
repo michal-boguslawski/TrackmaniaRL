@@ -6,7 +6,6 @@ from config.
 
 from typing import Any
 
-from rl_lib.envs.wrappers.registry import WRAPPERS_REGISTRY
 from rl_lib.envs.settings.wrappers import (
     FinishLineWrapperSettings,
     FrameStackWrapperSettings,
@@ -20,6 +19,7 @@ from rl_lib.envs.settings.wrappers import (
     RewardOnDoneWrapperSettings,
     WrapperSettings,
 )
+from rl_lib.envs.wrappers.registry import WRAPPERS_REGISTRY
 
 
 def __getattr__(name: str) -> Any:

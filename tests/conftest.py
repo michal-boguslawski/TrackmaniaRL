@@ -46,7 +46,7 @@ def encoder_config() -> EncoderConfig:
 @pytest.fixture
 def encoder(encoder_config: EncoderConfig) -> Encoder:
     """Build the shared image and temporal encoder used in tests."""
-    return Encoder(observation_dim=1, config=encoder_config)
+    return Encoder(actiond_dim=3, observation_dim=1, config=encoder_config)
 
 
 @pytest.fixture

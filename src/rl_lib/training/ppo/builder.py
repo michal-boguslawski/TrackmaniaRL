@@ -18,12 +18,24 @@ def build_ppo_actor_critic(
     checkpoint_loader: CheckpointLoader | None = None,
     device: T.device | None = None,
 ) -> ActorCritic:
-    """Build the actor-critic network for PPO."""
+    """Build the PPO actor-critic network from the build context.
+
+    Args:
+        ctx (BuildContext): Config, device, observation shape, and action space
+            used to size the encoder, actor, and critic.
+        checkpoint_loader (CheckpointLoader | None): Optional loader restoring
+            module weights after construction.
+        device (T.device | None): Target device; defaults to ``ctx.device``.
+
+    Returns:
+        ActorCritic: The constructed (optionally checkpoint-loaded) network.
+    """
     cfg = ctx.config.algorithm.network
     device = device or ctx.device
 
     assert isinstance(cfg, PPONetworkConfig)
     encoder = Encoder(
+        action_dim=ctx.action_space.shape[0],
         observation_dim=ctx.obs_shape[-1],
         config=cfg.encoder,
         # cnn_autocast_dtype=cfg.run.cnn_autocast,

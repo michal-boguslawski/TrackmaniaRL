@@ -37,6 +37,7 @@ def _make_trainer(learning_rate: float = 1e-4) -> tuple[PPOTrainer, ActorCritic]
         The trainer and its actor-critic modules.
     """
     encoder = Encoder(
+        action_dim=3,
         observation_dim=1,
         config=EncoderConfig(
             cnn=CNNSettings(

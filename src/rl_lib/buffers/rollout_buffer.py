@@ -20,12 +20,16 @@ class RolloutStep:
     Attributes:
         observation: Raw observation (NHWC, uint8) of shape (num_envs, H, W, C).
         action: Action taken, shape (num_envs, action_dim).
-        critic_value: Value estimate V(s), shape (num_envs,).
         old_log_probs: Log-prob of action under old policy, shape (num_envs,).
         reward: Scalar reward, shape (num_envs,).
         terminated: Boolean, true if episode terminated at this step.
         truncated: Boolean, true if episode truncated (time limit) at this step.
-            or None if no truncation occurred.
+        truncated_value: Bootstrap value estimate V(s'), shape (num_envs,).
+        critic_value: Value estimate V(s), shape (num_envs,), or ``None``.
+        hidden_state: Recurrent hidden state before the step, shape
+            ``(num_layers, num_envs, hidden_size)``, or ``None`` for conv1d.
+        prev_action: Previous action, shape ``(num_envs, 1, action_dim)``, or
+            ``None``.
     """
 
     observation: T.Tensor
@@ -36,6 +40,8 @@ class RolloutStep:
     truncated: T.Tensor
     truncated_value: T.Tensor
     critic_value: T.Tensor | None = None
+    hidden_state: T.Tensor | None = None
+    prev_action: T.Tensor | None = None
 
 
 class RolloutBuffer:
@@ -94,6 +100,7 @@ class RolloutBuffer:
                 )
             )
             for key, value in values.items()
+            if value is not None
         }
 
     def _write(self, key: str, value: T.Tensor, index: int) -> None:
@@ -159,7 +166,7 @@ class RolloutBuffer:
 
         self._append_window_values(values)
         for key, item in values.items():
-            if key not in self.windowed_keys:
+            if key not in self.windowed_keys and item is not None:
                 self._write(key, item, self._transition_index)
 
         self._transition_index = (self._transition_index + 1) % self.size
@@ -189,6 +196,9 @@ class RolloutBuffer:
             truncated: Boolean tensor of shape (batch, length - 1).
             gamma: Discount factor.
             gae_lambda: GAE lambda parameter.
+            truncated_value: Bootstrap value estimate for truncation, shape
+                ``(batch, length - 1)``, or ``None`` to bootstrap from
+                ``critic_value[:, 1:]``.
         Returns:
             Tuple of (returns, advantages), each shape (batch, length - 1).
         """
@@ -243,6 +253,8 @@ class RolloutBuffer:
             - returns: (batch, length - 1)
             - advantages: (batch, length - 1)
             - dones: (batch, length + stack_size - 2) — shifted flags
+            - hidden_state: (num_layers, batch, length - 1, hidden_size) or None
+            - prev_action: (batch, length - 1, 1, action_dim) or None
         """
         gamma = self.gamma if gamma is None else gamma
         gae_lambda = self.gae_lambda if gae_lambda is None else gae_lambda
@@ -285,6 +297,12 @@ class RolloutBuffer:
             "returns": returns,
             "advantages": advantages,
             "dones": dones[:, :-1],
+            "hidden_state": buffer["hidden_state"][:, :-1]
+            if "hidden_state" in buffer
+            else None,
+            "prev_action": buffer["prev_action"][:, :-1]
+            if "prev_action" in buffer
+            else None,
         }
         return flat
 

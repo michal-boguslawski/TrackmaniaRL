@@ -36,7 +36,13 @@ class PPOTrainer:
     metrics at start, minibatch, epoch, and end of each training call.
 
     Attributes:
-        # TODO
+        cfg (PPOTrainerSettings): Rollout, optimization, KL, and loss settings.
+        modules (ActorCritic): Actor-critic network being optimized.
+        stack_size (int): Temporal observation-window length.
+        rollout_config: Rollout length and GAE settings.
+        rollout_buffer (RolloutBuffer): Circular storage for collected steps.
+        losses (PPOLosses): PPO loss calculator and entropy decay scheduler.
+        metrics_factory (MetricsFactory): Producers for training metrics.
     """
 
     def __init__(
@@ -93,15 +99,23 @@ class PPOTrainer:
         )
 
     def set_callbacks(self, callbacks: Callback) -> None:
+        """Attach callbacks for training events."""
         self._callbacks = callbacks
 
     def observe(self, t: Transition) -> None:
+        """Record one transition and its bootstrap values in the rollout buffer.
+
+        Args:
+            t (Transition): Environment transition carrying policy extras
+                ``temporal``, ``log_probs``, ``hidden_state``, and
+                ``prev_action``, plus ``final_temporal`` when truncated.
+        """
         with T.no_grad():
             value = self.modules.critic(t.extras["temporal"])
             truncated_value = T.zeros_like(value)
             if "final_temporal" in t.extras:
                 truncated_value[t.truncated] = self.modules.critic(
-                    t.extras["final_temporal"]
+                    t.extras["final_temporal"][t.truncated]
                 )
         self.rollout_buffer.add(
             RolloutStep(
@@ -115,10 +129,20 @@ class PPOTrainer:
                 truncated_value=truncated_value
                 if truncated_value is not None
                 else T.zeros_like(value),
+                hidden_state=t.extras["hidden_state"],
+                prev_action=t.extras["prev_action"],
             )
         )
 
     def maybe_update(self, global_step: int) -> bool:
+        """Run a PPO update if the rollout buffer is full.
+
+        Args:
+            global_step (int): Current environment step for callback logging.
+
+        Returns:
+            bool: Whether an update was performed.
+        """
         if self.rollout_buffer.is_full():
             if self._callbacks:
                 self._callbacks.on_event(CallbackEvent.TRAIN_START, step=global_step)
@@ -130,6 +154,8 @@ class PPOTrainer:
                 batch["advantages"],
                 batch["dones"],
                 batch["critic_value"],
+                hidden_state=batch.get("hidden_state"),
+                prev_action=batch.get("prev_action"),
             )
             if self._verbosity.logs_diagnostics:
                 with T.no_grad():
@@ -174,23 +200,36 @@ class PPOTrainer:
         returns: T.Tensor,
         advantages: T.Tensor,
         dones: T.Tensor,
+        hidden_state: T.Tensor | None = None,
+        prev_action: T.Tensor | None = None,
     ) -> dict[str, T.Tensor]:
         """Single minibatch gradient step.
 
         Args:
-            observation: Flattened observations (batch, seq, H, W, C).
-            action: Actions taken (batch, action_dim).
-            old_log_probs: Log-probs under old policy (batch, action_dim).
-            old_values: Value estimates under old policy (batch,).
-            returns: GAE returns (batch,).
-            advantages: GAE advantages (batch,).
-            dones: Done flags for temporal masking (batch, seq).
+            observation (T.Tensor): Flattened observations
+                ``(batch, seq, H, W, C)``.
+            action (T.Tensor): Actions taken ``(batch, action_dim)``.
+            old_log_probs (T.Tensor): Log-probs under old policy
+                ``(batch, action_dim)``.
+            old_values (T.Tensor): Value estimates under old policy
+                ``(batch,)``.
+            returns (T.Tensor): GAE returns ``(batch,)``.
+            advantages (T.Tensor): GAE advantages ``(batch,)``.
+            dones (T.Tensor): Episode-start flags ``(batch, seq)``.
+            hidden_state (T.Tensor | None): Recurrent hidden state from before
+                the replayed step, shape
+                ``(num_layers, batch, hidden_size)``, or ``None`` for conv1d.
+            prev_action (T.Tensor | None): Previous action with shape
+                ``(batch, 1, action_dim)``, or ``None``.
 
         Returns:
-            Dict of loss and metric scalars for logging.
+            dict[str, T.Tensor]: Loss and metric scalars for logging.
         """
         action_dist, critic_values, action_mean = self.modules(
-            observation, episode_mask(dones)
+            observation,
+            episode_mask(dones),
+            hidden_state=hidden_state,
+            prev_action=prev_action,
         )
         log_probs = action_dist.log_prob(action)
 
@@ -244,4 +283,5 @@ class PPOTrainer:
         }
 
     def config(self) -> dict[str, Any]:
+        """Hyperparameters for MLflow logging."""
         return {}

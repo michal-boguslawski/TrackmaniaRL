@@ -29,13 +29,36 @@ class ActorCritic(nn.Module):
         self.critic = critic
 
     def forward(
-        self, x: T.Tensor, mask: T.Tensor
+        self,
+        x: T.Tensor,
+        mask: T.Tensor,
+        hidden_state: T.Tensor | None = None,
+        prev_action: T.Tensor | None = None,
     ) -> tuple[Distribution, T.Tensor, T.Tensor]:
-        features = self.encoder(
-            x, mask
+        """Encode observations and compute action distribution and value.
+
+        Args:
+            x (T.Tensor): Observation windows with shape
+                ``(batch, seq, height, width, channel)`` or single frames with
+                shape ``(batch, height, width, channel)``.
+            mask (T.Tensor): Boolean frame mask with shape ``(batch, seq)``,
+                applied by the conv1d encoder.
+            hidden_state (T.Tensor | None): Recurrent hidden state with shape
+                ``(num_layers, batch, out_dim)`` for GRU encoders, zeroed by
+                the caller at episode starts.
+            prev_action (T.Tensor | None): Previous action with shape
+                ``(batch, 1, action_dim)`` when ``use_prev_action`` is enabled.
+
+        Returns:
+            tuple[Distribution, T.Tensor, T.Tensor]: Action distribution,
+                critic values with shape ``(batch,)``, and action means with
+                shape ``(batch, action_dim)``.
+        """
+        temporal = self.encoder(
+            x, mask, h=hidden_state, prev_action=prev_action
         )  # (B,T,H,W,C) -> (B,D), the training entry point
-        action_dist, action_mean = self.actor(features)
-        critic_value = self.critic(features)
+        action_dist, action_mean = self.actor(temporal.features)
+        critic_value = self.critic(temporal.features)
         return action_dist, critic_value, action_mean
 
     def optimizer_parameter_groups(
@@ -44,11 +67,13 @@ class ActorCritic(nn.Module):
         weight_decay: float,
         no_decay_weight_decay: float,
     ) -> list[dict[str, Any]]:
-        """Build optimizer groups from a single optimizer settings object.
+        """Build optimizer groups from learning rates and weight-decay settings.
 
         Args:
-            settings: Optimizer settings carrying the PPO learning rates and
-                weight-decay values for decay and no-decay groups.
+            learning_rates (PPOLearningRateSettings): Per-component learning
+                rates for CNN, temporal encoder, actor, and critic.
+            weight_decay (float): Weight decay for decay parameters.
+            no_decay_weight_decay (float): Weight decay for no-decay parameters.
 
         Returns:
             Parameter-group dictionaries with ``params``, ``lr``,

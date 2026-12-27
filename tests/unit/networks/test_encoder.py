@@ -39,7 +39,7 @@ def test_aggregate_backpropagates_through_masked_relu_features(observations) -> 
         ),
         stack_size=4,
     )
-    encoder = Encoder(observation_dim=1, config=config)
+    encoder = Encoder(action_dim=3, observation_dim=1, config=config)
     frames = observations(2).unsqueeze(1).repeat(1, 4, 1, 1, 1)
     mask = T.zeros(2, 4, dtype=T.bool)
     mask[:, -1] = True

@@ -20,16 +20,21 @@ def get_iid_minibatches(
 
     Args:
         batch: Rollout data. Observations and dones have leading dimensions
-            (num_envs, sequence), while transition fields use
-            (num_envs, batch).
+            ``(num_envs, sequence)``, transition fields use
+            ``(num_envs, batch)``, ``hidden_state`` (optional) has shape
+            ``(num_layers, num_envs, batch, hidden_size)``, and ``prev_action``
+            has shape ``(num_envs, batch, 1, action_dim)``.
         minibatch_size: Maximum number of transitions per yielded minibatch.
         stack_size: Temporal observation-window length.
         shuffle: Randomly permute transitions when true; otherwise preserve
             environment-major flattened order.
 
     Yields:
-        Minibatch mappings with flattened observation and done windows and
-        transition fields whose leading dimension is the minibatch size.
+        Minibatch mappings with flattened observation and done windows,
+        transition fields whose leading dimension is the minibatch size, and
+        optional ``hidden_state`` ``(num_layers, minibatch_size, hidden_size)``
+        and ``prev_action`` ``(minibatch_size, 1, action_dim)`` entries (or
+        ``None`` when absent from ``batch``).
     """
     num_envs, batch_size, _ = batch["action"].shape
     device = batch["action"].device
@@ -63,4 +68,8 @@ def get_iid_minibatches(
             "returns": batch["returns"][env_indices, time_indices],
             "advantages": batch["advantages"][env_indices, time_indices],
             "dones": done_windows,
+            "hidden_state": batch["hidden_state"][:, time_indices, env_indices]
+            if batch["hidden_state"] is not None
+            else None,
+            "prev_action": batch["prev_action"][env_indices, time_indices],
         }

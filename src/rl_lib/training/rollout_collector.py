@@ -25,11 +25,11 @@ class RolloutCollector:
     using Gymnasium's final_observation from vector env info dict.
 
     Attributes:
-        env: Vectorized Gymnasium environment.
-        buffer: RolloutBuffer for storing transitions.
-        # TODO
-        cfg: RolloutSettings (buffer_size, epochs, minibatch_size, gamma, gae_lambda).
-        seed: Environment seed.
+        env (VectorEnv): Vectorized Gymnasium environment.
+        policy (Policy): Policy used to select actions and encode successors.
+        trainer (Trainer): Trainer owning the rollout buffer and update loop.
+        seed (int | None): Environment seed.
+        _callbacks (Callback | None): Callbacks for rollout-level events.
     """
 
     def __init__(
@@ -43,16 +43,12 @@ class RolloutCollector:
         """Initialize the rollout collector.
 
         Args:
-            env: Vectorized environment (must match buffer/trainer config).
-            buffer: RolloutBuffer instance.
-            agent # TODO
-            config: RolloutSettings shared with buffer (validated for consistency).
-            callbacks: Callbacks for rollout-level events.
-            seed: Random seed for environment reset.
-
-        Raises:
-            ValueError: If buffer.cfg != config (epochs/minibatch_size or
-                gamma/gae_lambda would disagree).
+            env (VectorEnv): Vectorized environment (must match trainer config).
+            policy (Policy): Policy used for action selection and successor
+                encoding at truncation.
+            trainer (Trainer): Trainer observing transitions and running updates.
+            callbacks (Callback | None): Callbacks for rollout-level events.
+            seed (int | None): Random seed for environment reset.
         """
         self.env = env
         self.policy = policy
@@ -103,7 +99,6 @@ class RolloutCollector:
             transition = Transition.from_step(
                 state, action, extras, next_state, reward, terminated, truncated, info
             )
-            self.trainer.observe(transition)
 
             if truncated.any():
                 final_observations = info.get("final_obs")
@@ -124,14 +119,16 @@ class RolloutCollector:
                     )
 
                 final_t = T.as_tensor(
-                    np.stack(final_observations[truncated_indices.cpu().numpy()]),
+                    np.stack(final_observations[truncated.cpu().numpy()]),
                     device=state.device,
                 )
 
                 extras["final_temporal"] = self.policy.encode_successor(
                     final_t,
-                    truncated_indices,
-                )
+                    truncated,
+                ).features
+
+            self.trainer.observe(transition)
 
             state = transition.next_obs
             self._on_env_step(step=i, info=info, policy=self.policy)
