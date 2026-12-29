@@ -198,3 +198,54 @@ def test_init_layer_scales_linear_and_convolution_weights():
         atol=1e-5,
         rtol=1e-5,
     )
+
+
+def test_init_layer_initializes_recurrent_weights_and_biases():
+    gain = 1.5
+    gru = init_layer(nn.GRU(input_size=4, hidden_size=6, num_layers=2), gain=gain)
+
+    for layer_index in range(2):
+        for weight_name in (
+            f"weight_ih_l{layer_index}",
+            f"weight_hh_l{layer_index}",
+        ):
+            weight = getattr(gru, weight_name)
+            T.testing.assert_close(
+                weight.T @ weight,
+                T.eye(weight.shape[1]) * gain**2,
+                atol=1e-5,
+                rtol=1e-5,
+            )
+        for bias_name in (
+            f"bias_ih_l{layer_index}",
+            f"bias_hh_l{layer_index}",
+        ):
+            T.testing.assert_close(getattr(gru, bias_name), T.zeros_like(gru.bias_ih_l0))
+
+
+def test_temporal_gru_uses_configured_orthogonal_initialization():
+    gain = 0.75
+    bias = 0.1
+    temporal = TemporalGRU(
+        action_dim=2,
+        in_dim=FEATURE_DIM,
+        settings=TemporalGRUSettings(
+            out_dim=5,
+            init_gain=gain,
+            init_bias=bias,
+        ),
+    )
+
+    for weight_name in ("weight_ih_l0", "weight_hh_l0"):
+        weight = getattr(temporal._gru, weight_name)
+        T.testing.assert_close(
+            weight.T @ weight,
+            T.eye(weight.shape[1]) * gain**2,
+            atol=1e-5,
+            rtol=1e-5,
+        )
+    for bias_name in ("bias_ih_l0", "bias_hh_l0"):
+        T.testing.assert_close(
+            getattr(temporal._gru, bias_name),
+            T.full_like(temporal._gru.bias_ih_l0, bias),
+        )

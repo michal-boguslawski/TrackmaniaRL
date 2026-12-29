@@ -58,3 +58,27 @@
 ---
 
 **Priority order:** A1 (only remaining crash) → B1 (the design you actually chose) → C1/C2 (contract breaks, they're what the failing tests are symptoms of) → C3–C7, D1, E. Everything in A/B is verified empirically except B1/B3, which are conclusions from the code structure.
+
+## Status review — 2026-12-29
+
+Statuses below reflect the current source and working tree. “Complete” may
+include a caveat where the requested in-repository fix is done but a public API
+or compatibility limitation remains.
+
+| Item | Status | Current evidence / remaining work |
+|---|---|---|
+| A1 | **Complete** | Partial truncation plus a full PPO update was smoke-tested for both GRU and Conv. The collector stores the final feature tensor, and the Conv path selects truncated history rows before concatenation. |
+| B1 | **Complete** | Sequence minibatches are available and selected by `minibatch_mode: sequence`; chunks are contiguous, split at episode starts, and capped by `minibatch_size`. A sequence-mode rollout/update smoke passed. BPTT is therefore longer than one step, though bounded by chunk length. |
+| B2 | **Complete** | GRU reset ownership is documented in `TemporalGRU`, `Encoder.aggregate`, and actor-critic APIs. Replay sequence chunks split at episode starts; the GRU explicitly ignores the compatibility `mask` argument. |
+| B3 | **Complete** | GRU input and previous-action shapes are validated; multi-step input is supported. A mismatched previous-action sequence raises `ValueError`. |
+| C1 | **Complete** | `hidden_state` and `prev_action` are optional in `RolloutStep`, buffer output, and trainer observation. |
+| C2 | **Complete (in-repository callers)** | All repository `Encoder` call sites pass `action_dim`. The constructor still requires it, so callers outside this repository must update. |
+| C3 | **Complete** | `mask` is optional and explicitly ignored by `TemporalGRU.forward`; it is no longer a required positional argument. |
+| C4 | **Complete** | Missing `prev_action` with `use_prev_action=True` raises a clear `ValueError`; verified by smoke. |
+| C5 | **In progress** | `TemporalGRU.forward` now has an explicit signature, but `Actor.__init__`, `TemporalCNN1D.__init__`/`forward`, and `TemporalGRU.__init__` still accept catch-all `*args, **kwargs`. |
+| C6 | **In progress** | Positive bounds and hidden-size documentation are present, but `dropout` still permits `1.0`; change `le=1` to `lt=1` to match the plan. |
+| C7 | **Not started** | `manual_profile.yaml` still has a tag-less `temporal:` block; validating that mapping against `TemporalSettings` still raises `ValidationError`. |
+| D1 | **Complete (working tree)** | Orthogonal GRU weight and constant bias initialization plus tests are present in uncommitted working-tree changes; the filtered CPU suite ran without failures in the GRU initialization tests. |
+| D2 | **Complete (accepted limitation)** | Stored hidden states remain rollout-time states and are reused across PPO epochs; no burn-in/state refresh was added. |
+| E | **In progress** | The listed API/shape docstrings and the two GRU-specific commented blocks have been corrected/removed. `settings/encoder.py` is still CRLF in the working tree while the index is LF. |
+| F | **Informational** | The wrappers import reorder remains in the GRU commit; the registry test failure is a stale expected-name set that omits wrappers already registered, not an import-order regression. The current uncommitted `new.yaml` changes expand the GRU sequence profile (500k steps, 4 envs, video/evaluation enabled); it is no longer the tiny smoke profile described in the original note. |

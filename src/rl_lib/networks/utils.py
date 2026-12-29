@@ -19,12 +19,14 @@ def init_layer(
     gain: float | None = None,
     bias: float | None = None,
 ) -> nn.Module:
-    """Initialize layer weights with orthogonal initialization.
+    """Initialize named weights orthogonally and biases to a constant.
 
-    Uses LinearLayerConfig defaults if gain/bias not provided.
+    Supports modules with one weight and bias, as well as modules with
+    multiple named parameters such as recurrent layers.
 
     Args:
-        layer: nn.Module with weight and optional bias (Linear, Conv2d, etc.).
+        layer: Module whose parameter names contain ``weight`` and optionally
+            ``bias`` (for example, Linear, Conv2d, or GRU).
         gain: Orthogonal initialization gain (default: sqrt(2) for ReLU).
         bias: Bias initialization value (default: 0.0).
 
@@ -34,9 +36,11 @@ def init_layer(
     defaults = LinearLayerSettings(out_dim=1)
     gain = defaults.init_gain if gain is None else gain
     bias = defaults.init_bias if bias is None else bias
-    nn.init.orthogonal_(layer.weight, gain)
-    if layer.bias is not None:
-        nn.init.constant_(layer.bias, bias)
+    for name, parameter in layer.named_parameters(recurse=False):
+        if "weight" in name:
+            nn.init.orthogonal_(parameter, gain)
+        elif "bias" in name:
+            nn.init.constant_(parameter, bias)
     return layer
 
 

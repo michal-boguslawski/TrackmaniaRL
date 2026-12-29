@@ -176,7 +176,8 @@ class TemporalGRU(nn.Module):
         Args:
             action_dim (int): Dimensionality of the previous action.
             in_dim (int): Input feature dimension per frame.
-            settings (TemporalGRUSettings): GRU settings.
+            settings (TemporalGRUSettings): GRU settings, including
+                orthogonal weight initialization gain and bias value.
             *args: Ignored; accepted for the shared temporal-encoder factory.
             **kwargs: Ignored; accepted for the shared temporal-encoder factory.
         """
@@ -192,6 +193,7 @@ class TemporalGRU(nn.Module):
             batch_first=True,
             dropout=settings.dropout if settings.num_layers > 1 else 0.0,
         )
+        init_layer(self._gru, settings.init_gain, settings.init_bias)
         logger.debug("Initialized %s", self)
 
     @property

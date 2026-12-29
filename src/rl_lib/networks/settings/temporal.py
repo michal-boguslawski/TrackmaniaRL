@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, NonNegativeFloat, PositiveFloat, PositiveInt
+from pydantic import Field, FiniteFloat, NonNegativeFloat, PositiveFloat, PositiveInt
 
 from rl_lib.config_base import StrictModel
 from rl_lib.networks.settings.layer import ConvLayerSettings
@@ -46,6 +46,8 @@ class TemporalGRUSettings(StrictModel):
             ``num_layers > 1``).
         use_prev_action: Concatenate the previous action to each frame's
             features before the GRU.
+        init_gain: Orthogonal initialization gain for GRU weights.
+        init_bias: Constant initialization value for GRU biases.
     """
 
     name: Literal["gru"] = Field(default="gru")
@@ -53,6 +55,12 @@ class TemporalGRUSettings(StrictModel):
     num_layers: PositiveInt = 1
     dropout: NonNegativeFloat = Field(0.0, ge=0, le=1)
     use_prev_action: bool = False
+    init_gain: PositiveFloat = Field(
+        1.0, description="Orthogonal initialization gain for GRU weights."
+    )
+    init_bias: FiniteFloat = Field(
+        0.0, description="Constant initialization value for GRU biases."
+    )
 
 
 TemporalSettings = Annotated[
