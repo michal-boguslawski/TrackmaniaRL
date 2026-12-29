@@ -2,7 +2,11 @@
 
 import torch as T
 
+from rl_lib.networks.encoder import Encoder
+from rl_lib.networks.settings.encoder import EncoderConfig
+from rl_lib.networks.settings.temporal import TemporalGRUSettings
 from rl_lib.policy.masks import episode_mask
+from rl_lib.policy.policy import Policy
 
 
 def test_policy_act_returns_bounded_actions_and_replay_data(policy, observations):
@@ -17,6 +21,28 @@ def test_policy_act_returns_bounded_actions_and_replay_data(policy, observations
     assert (actions[:, 0] >= -1).all() and (actions[:, 0] <= 1).all()
     assert (actions[:, 1:] >= 0).all() and (actions[:, 1:] <= 1).all()
     assert not actions.requires_grad
+
+
+def test_gru_policy_rollout_uses_single_step_sequences(
+    encoder_config: EncoderConfig, actor, observations
+):
+    gru_config = encoder_config.model_copy(
+        update={
+            "temporal": TemporalGRUSettings(out_dim=8, use_prev_action=True),
+            "stack_size": 1,
+        }
+    )
+    encoder = Encoder(action_dim=3, observation_dim=1, config=gru_config)
+    gru_policy = Policy(encoder=encoder, actor=actor)
+
+    actions, extras = gru_policy.act(
+        observations(2), T.zeros(2, dtype=T.bool), deterministic=True
+    )
+
+    assert actions.shape == (2, 3)
+    assert extras["temporal"].shape == (2, 8)
+    assert extras["hidden_state"].shape == (1, 2, 8)
+    assert extras["prev_action"].shape == (2, 3)
 
 
 def test_policy_encodes_history_and_applies_episode_masks(policy, observations):
@@ -48,7 +74,7 @@ def test_encode_successor_uses_a_selected_history_without_advancing_policy(
     encoded = policy.encode_successor(successor, T.tensor([1]))
     after_features, after_dones = policy._history.peek()
 
-    assert encoded.shape == (1, 8)
+    assert encoded.features.shape == (1, 2, 8)
     T.testing.assert_close(after_features, before_features)
     T.testing.assert_close(after_dones, before_dones)
 

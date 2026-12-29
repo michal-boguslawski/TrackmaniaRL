@@ -1,13 +1,28 @@
 """Tests for the current PPO trainer and actor-critic update path."""
 
+import numpy as np
 import torch as T
 
+from rl_lib.networks.actor import Actor
+from rl_lib.networks.critic import VCritic
+from rl_lib.networks.encoder import Encoder
+from rl_lib.networks.settings.actor import ActorSettings
+from rl_lib.networks.settings.cnn import CNNSettings
+from rl_lib.networks.settings.critic import VCriticSettings
+from rl_lib.networks.settings.encoder import EncoderConfig
+from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
+from rl_lib.networks.settings.temporal import TemporalGRUSettings
 from rl_lib.policy.masks import episode_mask
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent, CallbackList
 from rl_lib.tracking.verbosity import Verbosity
 from rl_lib.training.ppo.config.trainer import PPOTrainerSettings
-from rl_lib.training.ppo.minibatches import get_iid_minibatches
+from rl_lib.training.ppo.minibatches import (
+    get_iid_minibatches,
+    get_sequence_minibatches,
+)
+from rl_lib.training.ppo.modules import ActorCritic
 from rl_lib.training.ppo.trainer import PPOTrainer
+from rl_lib.training.ppo.update_loop import run_ppo_update_loop
 from rl_lib.training.transitions import Transition
 
 BATCH = 4
@@ -27,10 +42,22 @@ class _EventCapture(Callback):
         pass
 
 
-def _settings(*, steps_per_env=4, minibatch_size=2, epochs=1):
+def _settings(
+    *,
+    steps_per_env=4,
+    minibatch_size=2,
+    epochs=1,
+    minibatch_mode="sampled",
+    shuffle=True,
+):
     return PPOTrainerSettings(
         rollout={"steps_per_env": steps_per_env, "gamma": 0.9, "gae_lambda": 0.8},
-        optimization={"minibatch_size": minibatch_size, "epochs": epochs},
+        optimization={
+            "minibatch_size": minibatch_size,
+            "epochs": epochs,
+            "minibatch_mode": minibatch_mode,
+            "shuffle": shuffle,
+        },
         optimizer={
             "learning_rates": {
                 "cnn_lr": 1e-3,
@@ -71,7 +98,11 @@ def _batch(modules):
     }
 
 
-def test_minibatch_generator_preserves_temporal_windows():
+def test_minibatch_generator_preserves_temporal_windows(monkeypatch):
+    monkeypatch.setattr(
+        "rl_lib.training.ppo.minibatches.np.random.permutation",
+        lambda indices: indices,
+    )
     batch = {
         "observation": T.arange(5).reshape(1, 5, 1, 1, 1).to(T.uint8),
         "dones": T.zeros(1, 5, dtype=T.bool),
@@ -90,6 +121,307 @@ def test_minibatch_generator_preserves_temporal_windows():
     T.testing.assert_close(
         minibatch["observation"][:, :, 0, 0, 0], T.tensor([[0, 1], [1, 2]], dtype=T.uint8)
     )
+
+
+def test_minibatch_generator_shuffles_transition_indices(monkeypatch):
+    monkeypatch.setattr(
+        "rl_lib.training.ppo.minibatches.np.random.permutation",
+        lambda indices: [4, 0, 5, 1, 3, 2],
+    )
+    batch = {
+        "observation": T.zeros(1, 7, 1, 1, 1, dtype=T.uint8),
+        "dones": T.zeros(1, 7, dtype=T.bool),
+        "action": T.arange(6).reshape(1, 6, 1),
+        "old_log_probs": T.zeros(1, 6, 1),
+        "critic_value": T.zeros(1, 6),
+        "returns": T.zeros(1, 6),
+        "advantages": T.zeros(1, 6),
+        "prev_action": T.zeros(1, 6, 1),
+    }
+
+    minibatches = list(
+        get_iid_minibatches(batch, minibatch_size=2, stack_size=1, shuffle=True)
+    )
+
+    T.testing.assert_close(
+        T.cat([minibatch["action"][:, 0] for minibatch in minibatches]),
+        T.tensor([4, 0, 5, 1, 3, 2]),
+    )
+
+
+def test_minibatch_generator_preserves_transition_order_when_not_shuffled():
+    batch = {
+        "observation": T.zeros(1, 7, 1, 1, 1, dtype=T.uint8),
+        "dones": T.zeros(1, 7, dtype=T.bool),
+        "action": T.arange(6).reshape(1, 6, 1),
+        "old_log_probs": T.zeros(1, 6, 1),
+        "critic_value": T.zeros(1, 6),
+        "returns": T.zeros(1, 6),
+        "advantages": T.zeros(1, 6),
+        "prev_action": T.zeros(1, 6, 1),
+    }
+
+    minibatches = list(
+        get_iid_minibatches(batch, minibatch_size=2, stack_size=1, shuffle=False)
+    )
+
+    T.testing.assert_close(
+        T.cat([minibatch["action"][:, 0] for minibatch in minibatches]),
+        T.tensor([0, 1, 2, 3, 4, 5]),
+    )
+
+
+def _recurrent_batch():
+    time = T.arange(5)
+    return {
+        "observation": time.reshape(1, 5, 1, 1, 1).to(T.uint8),
+        "dones": T.tensor([[False, False, False, True, False]]),
+        "action": time.reshape(1, 5, 1).float(),
+        "old_log_probs": T.zeros(1, 5, ACTION_DIM),
+        "critic_value": T.zeros(1, 5),
+        "returns": T.zeros(1, 5),
+        "advantages": T.zeros(1, 5),
+        "hidden_state": (time + 10).reshape(1, 1, 5, 1).float(),
+        "prev_action": time.reshape(1, 5, 1).float(),
+    }
+
+
+def test_sampled_recurrent_minibatches_use_one_frame_and_collected_hidden_state(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "rl_lib.training.ppo.minibatches.np.random.permutation",
+        lambda indices: indices,
+    )
+    minibatch = next(
+        get_iid_minibatches(
+            _recurrent_batch(),
+            minibatch_size=5,
+            stack_size=1,
+            shuffle=True,
+        )
+    )
+
+    assert minibatch["observation"].shape == (5, 1, 1, 1, 1)
+    T.testing.assert_close(
+        minibatch["observation"][:, :, 0, 0, 0],
+        T.tensor([[0], [1], [2], [3], [4]], dtype=T.uint8),
+    )
+    T.testing.assert_close(
+        minibatch["hidden_state"],
+        T.tensor([[[10.0], [11.0], [12.0], [13.0], [14.0]]]),
+    )
+    assert minibatch["prev_action"].shape == (5, 1, 1)
+    assert minibatch["dones"] is None
+
+
+def test_sequence_minibatches_split_at_episode_and_size_boundaries():
+    batch = {
+        "observation": T.arange(10).reshape(2, 5, 1, 1, 1).to(T.uint8),
+        "dones": T.tensor(
+            [[False, False, False, True, False], [False, False, False, False, False]]
+        ),
+        "action": T.arange(10).reshape(2, 5, 1).float(),
+        "old_log_probs": T.zeros(2, 5, ACTION_DIM),
+        "critic_value": T.zeros(2, 5),
+        "returns": T.zeros(2, 5),
+        "advantages": T.zeros(2, 5),
+        "hidden_state": T.arange(10).reshape(1, 2, 5, 1).float(),
+        "prev_action": T.zeros(2, 5, ACTION_DIM),
+    }
+
+    minibatches = list(
+        get_sequence_minibatches(
+            batch,
+            minibatch_size=3,
+            shuffle=False,
+        )
+    )
+
+    assert [minibatch["action"].shape[0] for minibatch in minibatches] == [
+        3,
+        2,
+        3,
+        2,
+    ]
+    T.testing.assert_close(
+        T.cat([minibatch["action"][:, 0] for minibatch in minibatches]),
+        T.arange(10).float(),
+    )
+    T.testing.assert_close(
+        minibatches[0]["hidden_state"],
+        T.tensor([[[0.0]]]),
+    )
+    T.testing.assert_close(
+        minibatches[1]["hidden_state"],
+        T.tensor([[[3.0]]]),
+    )
+    assert [minibatch["observation"].shape[:2] for minibatch in minibatches] == [
+        (1, 3),
+        (1, 2),
+        (1, 3),
+        (1, 2),
+    ]
+    assert all(minibatch["dones"] is None for minibatch in minibatches)
+
+
+def test_sequence_chunks_are_limited_by_minibatch_size_and_episode_starts():
+    batch = _recurrent_batch()
+    minibatches = list(
+        get_sequence_minibatches(
+            batch,
+            minibatch_size=2,
+            shuffle=False,
+        )
+    )
+
+    assert [minibatch["action"].shape[0] for minibatch in minibatches] == [2, 1, 2]
+    T.testing.assert_close(
+        T.cat([minibatch["action"][:, 0] for minibatch in minibatches]),
+        T.arange(5).float(),
+    )
+    assert [minibatch["observation"].shape[:2] for minibatch in minibatches] == [
+        (1, 2),
+        (1, 1),
+        (1, 2),
+    ]
+    assert [minibatch["hidden_state"].item() for minibatch in minibatches] == [
+        10.0,
+        12.0,
+        13.0,
+    ]
+
+
+def test_sequence_minibatches_respect_transition_budget():
+    settings = _settings(
+        steps_per_env=32,
+        minibatch_size=32,
+        minibatch_mode="sequence",
+        shuffle=False,
+    )
+    transition_count = 31
+    num_envs = 16
+    batch = {
+        "observation": T.zeros(
+            num_envs, transition_count, 1, 1, 1, dtype=T.uint8
+        ),
+        "dones": T.zeros(num_envs, transition_count, dtype=T.bool),
+        "action": T.zeros(num_envs, transition_count, 1),
+        "old_log_probs": T.zeros(num_envs, transition_count, ACTION_DIM),
+        "critic_value": T.zeros(num_envs, transition_count),
+        "returns": T.zeros(num_envs, transition_count),
+        "advantages": T.zeros(num_envs, transition_count),
+        "hidden_state": T.zeros(1, num_envs, transition_count, 1),
+        "prev_action": T.zeros(num_envs, transition_count, 1),
+    }
+    calls = []
+
+    def train_step(**minibatch):
+        calls.append(minibatch)
+        return {"update/approx_kl": T.tensor(0.0)}
+
+    run_ppo_update_loop(
+        batch=batch,
+        stack_size=1,
+        optimization_settings=settings.optimization,
+        training_step=1,
+        train_step=train_step,
+    )
+
+    assert len(calls) == num_envs
+    assert [call["action"].shape[0] for call in calls] == [
+        transition_count
+    ] * num_envs
+    assert all(call["dones"] is None for call in calls)
+    assert [call["observation"].shape[:2] for call in calls] == [
+        (1, transition_count),
+    ] * num_envs
+    assert sum(call["action"].shape[0] for call in calls) == num_envs * transition_count
+
+
+def _recurrent_modules():
+    settings = TemporalGRUSettings(out_dim=8, use_prev_action=True)
+    encoder = Encoder(
+        action_dim=ACTION_DIM,
+        observation_dim=1,
+        config=EncoderConfig(
+            cnn=CNNSettings(
+                conv_layers=[
+                    ConvLayerSettings(
+                        out_channels=4,
+                        kernel_size=3,
+                        stride=2,
+                    )
+                ],
+                adaptive_pool_size=2,
+                hidden_layers=[LinearLayerSettings(out_dim=8)],
+                output_settings=LinearLayerSettings(out_dim=8),
+            ),
+            temporal=settings,
+            stack_size=1,
+        ),
+    )
+    actor = Actor(
+        action_dim=ACTION_DIM,
+        in_dim=encoder.out_dim,
+        settings=ActorSettings(
+            hidden_layers=[LinearLayerSettings(out_dim=8, activation="gelu")]
+        ),
+        action_low=np.asarray([-1.0, 0.0, 0.0], dtype=np.float32),
+        action_high=np.asarray([1.0, 1.0, 1.0], dtype=np.float32),
+    )
+    critic = VCritic(
+        in_dim=encoder.out_dim,
+        settings=VCriticSettings(
+            hidden_layers=[LinearLayerSettings(out_dim=8, activation="gelu")]
+        ),
+    )
+    return ActorCritic(encoder=encoder, actor=actor, critic=critic)
+
+
+def test_sequence_mode_train_step_uses_every_unpadded_recurrent_output():
+    modules = _recurrent_modules()
+    trainer = PPOTrainer(
+        modules=modules,
+        config=_settings(
+            steps_per_env=5,
+            minibatch_size=5,
+            minibatch_mode="sequence",
+        ),
+        total_steps=100,
+        callbacks=CallbackList(),
+    )
+
+    observations = T.randint(
+        0,
+        256,
+        (1, 5, *OBSERVATION_SHAPE),
+        dtype=T.uint8,
+    )
+    hidden_state = T.zeros(1, 1, 8)
+    prev_action = T.zeros(1, 5, ACTION_DIM)
+    distribution, values, _ = modules(
+        observations,
+        None,
+        hidden_state=hidden_state,
+        prev_action=prev_action,
+        sequence_mode=True,
+    )
+    action = distribution.sample().detach()
+    metrics = trainer.train_step(
+        observation=observations,
+        action=action,
+        old_log_probs=distribution.log_prob(action).detach(),
+        old_values=values.detach(),
+        returns=T.randn(5),
+        advantages=T.randn(5),
+        dones=None,
+        hidden_state=hidden_state,
+        prev_action=prev_action,
+    )
+
+    assert {"total", "policy", "value", "entropy"} <= set(metrics)
+    assert all(value.ndim == 0 and T.isfinite(value) for value in metrics.values())
 
 
 def test_train_step_returns_finite_losses_and_updates_parameters(modules):

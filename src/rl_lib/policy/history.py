@@ -19,18 +19,6 @@ class History:
         self.feature_window.append(feature)
         self.done_window.append(done)
 
-    def select(self, indices: T.Tensor) -> Self:
-        new_history = History(self.max_length)
-
-        new_history.feature_window.extend(
-            feature[indices].clone() for feature in self.feature_window
-        )
-        new_history.done_window.extend(
-            done[indices].clone() for done in self.done_window
-        )
-
-        return new_history
-
     def peek(self) -> tuple[T.Tensor, T.Tensor]:
         return (
             self._pad_window(self.feature_window, self.feature_window[0].clone()),

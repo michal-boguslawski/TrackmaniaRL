@@ -1,3 +1,5 @@
+"""Pydantic settings for PPO optimization and minibatch construction."""
+
 from typing import Literal
 
 from pydantic import Field, PositiveInt
@@ -6,11 +8,24 @@ from rl_lib.config_base import StrictModel
 
 
 class PPOOptimizationSettings(StrictModel):
-    minibatch_size: PositiveInt
-    epochs: PositiveInt
-    minibatch_indexing_mode: Literal["iid", "sequential"] = Field(
-        default="iid",
-        description="Minibatch sample ordering strategy.",
+    """Settings controlling PPO minibatch construction and optimization."""
+
+    minibatch_size: PositiveInt = Field(
+        description=(
+            "Maximum transitions per optimizer minibatch. In sequence mode, "
+            "also the maximum contiguous GRU chunk length."
+        )
+    )
+    epochs: PositiveInt = Field(
+        description="Number of optimization passes over a collected rollout."
+    )
+    minibatch_mode: Literal["sampled", "sequence"] = Field(
+        default="sampled",
+        description="Use independent transition rows or contiguous GRU sequences.",
+    )
+    shuffle: bool = Field(
+        default=True,
+        description="Shuffle sampled transitions or sequence chunks per epoch.",
     )
     advantage_epsilon: float = Field(
         default=1e-8,

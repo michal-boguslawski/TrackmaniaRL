@@ -23,12 +23,12 @@ def test_encoder_maps_frames_and_sequences_to_features(encoder, observations):
     frames = observations(3)
 
     frame_features = encoder.frame_features(frames)
-    sequence_features = encoder(
+    sequence_output = encoder(
         frames[:2].reshape(1, 2, 96, 96, 1), mask=T.zeros(1, 2, dtype=T.bool)
     )
 
     assert frame_features.shape == (3, encoder.out_dim)
-    assert sequence_features.shape == (1, encoder.out_dim)
+    assert sequence_output.features.shape == (1, 2, encoder.out_dim)
 
 
 def test_aggregate_backpropagates_through_masked_relu_features(observations) -> None:
@@ -44,7 +44,7 @@ def test_aggregate_backpropagates_through_masked_relu_features(observations) -> 
     mask = T.zeros(2, 4, dtype=T.bool)
     mask[:, -1] = True
 
-    encoder(frames, mask).sum().backward()
+    encoder(frames, mask).features.sum().backward()
 
     gradients = [p.grad for p in encoder.cnn.parameters()]
     assert all(gradient is not None for gradient in gradients)

@@ -46,7 +46,7 @@ class Policy:
         """Encode observations and append frame features to temporal history.
 
         When ``encoder.stack_size == 1``, no frame history is maintained and
-        the single-frame path is used.
+        a one-step sequence is passed to the temporal encoder.
 
         Args:
             obs (T.Tensor): Raw uint8 observations with shape
@@ -56,21 +56,23 @@ class Policy:
                 ``(num_layers, batch, out_dim)``, or ``None`` for the conv1d
                 encoder.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, 1, action_dim)`` for GRU encoders with
+                ``(batch, action_dim)`` for GRU encoders with
                 ``use_prev_action`` enabled, or ``None``.
 
         Returns:
-            TemporalEncoderOutput: Encoded features with shape
-                ``(batch, out_dim)`` and the updated recurrent hidden state
+            TemporalEncoderOutput: Per-step features with shape
+                ``(batch, seq, out_dim)`` and the updated recurrent hidden state
                 (or ``None`` for the conv1d encoder).
         """
         features = self._encoder.frame_features(obs)
         if self._history is None:
             return self._encoder.aggregate(
-                feats=features,
+                feats=features.unsqueeze(1),
                 mask=done.unsqueeze(1),
                 h=h,
-                prev_action=prev_action,
+                prev_action=(
+                    prev_action.unsqueeze(1) if prev_action is not None else None
+                ),
             )
 
         self._history.push(features, done)
@@ -99,37 +101,40 @@ class Policy:
                 that truncated, with shape ``(num_envs,)``.
 
         Returns:
-            TemporalEncoderOutput: Successor features with shape
-                ``(num_truncated, out_dim)`` and, for GRU encoders, the hidden
-                state corresponding to the selected environments.
+            TemporalEncoderOutput: Per-step successor features with shape
+                ``(num_truncated, seq, out_dim)`` and, for GRU encoders, the
+                hidden state corresponding to the selected environments.
         """
 
         features = self._encoder.frame_features(final_obs)
         if self._history is None:
+            hidden_state = (
+                self._hidden_state[:, truncated]
+                if self._hidden_state is not None
+                else None
+            )
+            previous_action = (
+                self._prev_action[truncated]
+                if self._prev_action is not None
+                else None
+            )
             return self._encoder.aggregate(
-                feats=features,
-                # mask=truncated,
-                h=self._hidden_state[:, truncated],
-                prev_action=self._prev_action[truncated],
+                feats=features.unsqueeze(1),
+                h=hidden_state,
+                prev_action=(
+                    previous_action.unsqueeze(1)
+                    if previous_action is not None
+                    else None
+                ),
             )
 
         windowed_features, _ = self._history.peek()
 
         windowed_features = T.concat(
-            [windowed_features[:, 1:], features.unsqueeze(1)], dim=1
+            [windowed_features[truncated, 1:], features.unsqueeze(1)], dim=1
         )
-        # history.push(
-        #     features,
-        #     T.zeros(
-        #         features.shape[0],
-        #         dtype=T.bool,
-        #         device=features.device,
-        #     ),
-        # )
 
-        # windowed_features, windowed_done = history.peek()
-
-        return self._encoder.aggregate(windowed_features[truncated])
+        return self._encoder.aggregate(windowed_features)
 
     def eval(self) -> None:
         """Set the encoder and actor to evaluation mode."""
@@ -169,7 +174,7 @@ class Policy:
                 with shape ``(batch, action_dim)``, ``temporal`` features with
                 shape ``(batch, out_dim)``, ``hidden_state`` with shape
                 ``(num_layers, batch, out_dim)`` (or ``None`` for conv1d), and
-                ``prev_action`` with shape ``(batch, 1, action_dim)``.
+                ``prev_action`` with shape ``(batch, action_dim)``.
         """
         if self._prev_action is None:
             self._prev_action = T.zeros(
@@ -177,9 +182,7 @@ class Policy:
                 self._actor.action_dim,
                 device=obs.device,
             )
-        prev_action = self._prev_action.masked_fill(done.unsqueeze(-1), 0.0).unsqueeze(
-            1
-        )
+        prev_action = self._prev_action.masked_fill(done.unsqueeze(-1), 0.0)
 
         hidden_state = self._hidden_state
         if hidden_state is not None:
@@ -190,7 +193,8 @@ class Policy:
         with T.no_grad():
             temporal = self.encode(obs, done, h=hidden_state, prev_action=prev_action)
 
-            action_dist, action = self._actor(temporal.features, temperature)
+            temporal_features = temporal.features[:, -1]
+            action_dist, action = self._actor(temporal_features, temperature)
 
         if not deterministic:
             action = action_dist.sample()
@@ -202,7 +206,7 @@ class Policy:
 
         extras = {
             "log_probs": log_probs,
-            "temporal": temporal.features,
+            "temporal": temporal_features,
             "hidden_state": hidden_state,
             "prev_action": prev_action,
         }

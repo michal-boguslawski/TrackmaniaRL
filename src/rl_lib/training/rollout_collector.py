@@ -122,11 +122,11 @@ class RolloutCollector:
                     np.stack(final_observations[truncated.cpu().numpy()]),
                     device=state.device,
                 )
-
-                extras["final_temporal"] = self.policy.encode_successor(
-                    final_t,
-                    truncated,
-                ).features
+                with T.no_grad():
+                    extras["final_temporal"] = self.policy.encode_successor(
+                        final_t,
+                        truncated,
+                    ).features[:, -1]
 
             self.trainer.observe(transition)
 

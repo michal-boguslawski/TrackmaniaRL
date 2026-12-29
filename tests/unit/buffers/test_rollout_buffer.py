@@ -251,6 +251,35 @@ def test_get_keeps_the_transition_order(buffer: RolloutBuffer, step_factory):
         T.testing.assert_close(batch["critic_value"][:, index], T.full((NUM_ENVS,), float(index)))
 
 
+def test_get_returns_hidden_states_in_layer_env_time_order():
+    buffer = RolloutBuffer(
+        RolloutSettings(steps_per_env=3, gamma=GAMMA, gae_lambda=LAMBDA),
+        stack_size=1,
+    )
+    for time in range(3):
+        buffer.add(
+            RolloutStep(
+                observation=T.zeros((2, 1, 1, 1), dtype=T.uint8),
+                action=T.zeros((2, ACTION_DIM)),
+                old_log_probs=T.zeros((2, ACTION_DIM)),
+                reward=T.zeros(2),
+                terminated=T.zeros(2, dtype=T.bool),
+                truncated=T.zeros(2, dtype=T.bool),
+                truncated_value=T.zeros(2),
+                critic_value=T.zeros(2),
+                hidden_state=T.tensor([[[time], [time + 1]]], dtype=T.float32),
+            )
+        )
+
+    hidden_state = buffer.get()["hidden_state"]
+
+    assert hidden_state.shape == (1, 2, 2, 1)
+    T.testing.assert_close(
+        hidden_state,
+        T.tensor([[[[0.0], [1.0]], [[1.0], [2.0]]]]),
+    )
+
+
 def test_get_returns_a_window_of_observations_per_transition(buffer: RolloutBuffer, step_factory):
     """Transition `k` is paired with the states of steps `k - stack_size + 1..k`,
     and step 0 is duplicated so the first transition still has a full window."""

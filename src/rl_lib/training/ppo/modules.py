@@ -31,34 +31,45 @@ class ActorCritic(nn.Module):
     def forward(
         self,
         x: T.Tensor,
-        mask: T.Tensor,
+        mask: T.Tensor | None = None,
         hidden_state: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
+        sequence_mode: bool = False,
     ) -> tuple[Distribution, T.Tensor, T.Tensor]:
         """Encode observations and compute action distribution and value.
 
         Args:
             x (T.Tensor): Observation windows with shape
-                ``(batch, seq, height, width, channel)`` or single frames with
-                shape ``(batch, height, width, channel)``.
-            mask (T.Tensor): Boolean frame mask with shape ``(batch, seq)``,
-                applied by the conv1d encoder.
+                ``(batch, seq, height, width, channel)``.
+            mask (T.Tensor | None): Optional boolean frame mask with shape
+                ``(batch, seq)``, applied by the conv1d encoder.
             hidden_state (T.Tensor | None): Recurrent hidden state with shape
                 ``(num_layers, batch, out_dim)`` for GRU encoders, zeroed by
                 the caller at episode starts.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, 1, action_dim)`` when ``use_prev_action`` is enabled.
+                ``(batch, seq, action_dim)`` when ``use_prev_action`` is enabled.
+            sequence_mode (bool): Train a loss for every time step instead of
+                only each sequence's final output.
 
         Returns:
             tuple[Distribution, T.Tensor, T.Tensor]: Action distribution,
-                critic values with shape ``(batch,)``, and action means with
-                shape ``(batch, action_dim)``.
+                critic values and action means with leading size ``batch`` in
+                sampled mode or ``batch * seq`` in sequence mode.
         """
         temporal = self.encoder(
-            x, mask, h=hidden_state, prev_action=prev_action
-        )  # (B,T,H,W,C) -> (B,D), the training entry point
-        action_dist, action_mean = self.actor(temporal.features)
-        critic_value = self.critic(temporal.features)
+            x,
+            mask,
+            h=hidden_state,
+            prev_action=prev_action,
+        )
+        if sequence_mode:
+            if temporal.hidden_state is None:
+                raise ValueError("sequence_mode requires a recurrent encoder")
+            features = temporal.features.flatten(0, 1)
+        else:
+            features = temporal.features[:, -1]
+        action_dist, action_mean = self.actor(features)
+        critic_value = self.critic(features)
         return action_dist, critic_value, action_mean
 
     def optimizer_parameter_groups(

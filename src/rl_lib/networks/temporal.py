@@ -1,9 +1,9 @@
 """Temporal encoders for sequences of frame features.
 
-Reduces a ``(batch, stack_size, feature_dim)`` sequence (or a single
-``(batch, feature_dim)`` frame for recurrent inference) to a
-:class:`TemporalEncoderOutput`, using causal left-padded Conv1d layers
-(:class:`TemporalCNN1D`) or a GRU (:class:`TemporalGRU`).
+Transforms a ``(batch, seq, feature_dim)`` sequence into per-step features
+while preserving the time dimension, using causal left-padded Conv1d layers
+(:class:`TemporalCNN1D`) or a GRU (:class:`TemporalGRU`). Recurrent inference
+uses a sequence length of one and carries its hidden state between calls.
 """
 
 from dataclasses import dataclass
@@ -27,7 +27,8 @@ class TemporalEncoderOutput:
     """Output of a temporal encoder.
 
     Attributes:
-        features (T.Tensor): Encoded features with shape ``(batch, out_dim)``.
+        features (T.Tensor): Per-step features with shape
+            ``(batch, seq, out_dim)``.
         hidden_state (T.Tensor | None): Recurrent hidden state with shape
             ``(num_layers, batch, out_dim)`` for ``TemporalGRU``, or ``None``
             for ``TemporalCNN1D``.
@@ -42,8 +43,8 @@ class TemporalCNN1D(nn.Module):
 
     Each Conv1d layer is left-padded by ``dilation * (kernel_size - 1)`` so
     that, with stride 1, the temporal length is preserved at every layer. The
-    last time step is returned, which makes the output depend only on current
-    and past frames (no lookahead).
+    output at each time step depends only on current and past frames (no
+    lookahead).
 
     Attributes:
         in_dim (int): Input feature dimension per frame.
@@ -95,36 +96,36 @@ class TemporalCNN1D(nn.Module):
 
     @property
     def out_dim(self) -> int:
-        """Output feature dimension after temporal encoding."""
+        """Output feature dimension per time step."""
         return self.cfg.conv_layers[-1].out_channels
 
     def forward(
         self, x: T.Tensor, mask: T.Tensor | None = None, *args, **kwargs
-    ) -> T.Tensor:
-        """Encode sequence of features to a fixed-size vector.
+    ) -> TemporalEncoderOutput:
+        """Encode every time step in a feature sequence.
 
         Args:
             x (T.Tensor): Frame features with shape
-                ``(batch, stack_size, in_dim)``.
+                ``(batch, seq, in_dim)``.
             mask (T.Tensor | None): Boolean mask with shape
-                ``(batch, stack_size)`` marking frames to zero out before
+                ``(batch, seq)`` marking frames to zero out before
                 convolution, or ``None`` to keep all frames.
             *args: Ignored; accepted for the shared temporal-encoder interface.
             **kwargs: Ignored; accepted for the shared temporal-encoder interface.
 
         Returns:
-            TemporalEncoderOutput: Encoded features with shape
-                ``(batch, out_dim)`` and ``hidden_state=None``.
+            TemporalEncoderOutput: Per-step features with shape
+                ``(batch, seq, out_dim)`` and ``hidden_state=None``.
         """
         if mask is not None:
             # Out-of-place: CNN features may be an activation output needed by autograd.
             x = x.masked_fill(mask.unsqueeze(-1), 0.0)
-        x = x.transpose(1, 2)  # (batch, in_dim, stack_size) for Conv1d
+        x = x.transpose(1, 2)  # (batch, in_dim, seq) for Conv1d
         for left_padding, layer in zip(self._paddings, self._encoder, strict=True):
             if left_padding:
                 x = F.pad(x, (left_padding, 0))
             x = layer(x)
-        return TemporalEncoderOutput(features=x[..., -1])
+        return TemporalEncoderOutput(features=x.transpose(1, 2))
 
     def __repr__(self) -> str:
         n_params = sum(p.numel() for p in super().parameters())
@@ -195,7 +196,7 @@ class TemporalGRU(nn.Module):
 
     @property
     def out_dim(self) -> int:
-        """Output feature dimension after temporal encoding."""
+        """Output feature dimension per time step."""
         return self.cfg.out_dim
 
     @property
@@ -206,49 +207,56 @@ class TemporalGRU(nn.Module):
     def forward(
         self,
         x: T.Tensor,
-        # mask: T.Tensor,
-        h: T.Tensor,
+        h: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
-        *args,
-        **kwargs,
+        mask: T.Tensor | None = None,
     ) -> TemporalEncoderOutput:
-        """Encode one step of frame features and return the updated hidden state.
+        """Encode a batch of sequences and return all per-step outputs.
 
-        The caller is responsible for zeroing ``h`` at episode starts; ``mask``
-        and any other extra keyword arguments are ignored.
+        The caller splits sequences at episode boundaries and initializes ``h``
+        appropriately. ``mask`` is accepted for interface compatibility with
+        ``TemporalCNN1D`` and is not used by the GRU.
 
         Args:
-            x (T.Tensor): Frame features with shape ``(batch, in_dim)`` or
-                ``(batch, 1, in_dim)``.
+            x (T.Tensor): Frame features with shape ``(batch, seq, in_dim)``.
             h (T.Tensor | None): Initial hidden state with shape
-                ``(num_layers, batch, out_dim)``, zeroed by the caller at
-                episode starts, or ``None`` for PyTorch's zero default.
+                ``(num_layers, batch, out_dim)``, or ``None`` for zero state.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, action_dim)`` or ``(batch, 1, action_dim)``; required
-                when ``use_prev_action`` is true, ignored otherwise.
-            *args: Ignored; accepted for the shared temporal-encoder interface.
-            **kwargs: Ignored, including ``mask``; the GRU does not mask frames.
+                ``(batch, seq, action_dim)``; required when
+                ``use_prev_action`` is true.
+            mask (T.Tensor | None): Ignored; accepted for the shared
+                temporal-encoder interface.
 
         Returns:
-            TemporalEncoderOutput: Output features with shape
-                ``(batch, out_dim)`` and updated ``hidden_state`` with shape
-                ``(num_layers, batch, out_dim)``.
+            TemporalEncoderOutput: Per-step features with shape
+                ``(batch, seq, out_dim)`` and updated ``hidden_state`` with
+                shape ``(num_layers, batch, out_dim)``.
+
+        Raises:
+            ValueError: If input or previous-action dimensions do not match the
+                configured GRU.
         """
-
-        if x.ndim == 2:
-            x = x.unsqueeze(1)
-        # if mask is not None:
-        #     mask = mask.unsqueeze(-1)
-
+        del mask
+        if x.ndim != 3 or x.shape[-1] != self.in_dim:
+            raise ValueError(
+                f"GRU input must have shape (batch, seq, {self.in_dim}); "
+                f"got {tuple(x.shape)}"
+            )
         if self.use_prev_action:
-            if prev_action.ndim == 2:
-                prev_action = prev_action.unsqueeze(1)
-            # if len(prev_action) != len(x):
-            #     prev_action = prev_action[mask]
+            if prev_action is None:
+                raise ValueError("prev_action is required when use_prev_action is true")
+            if prev_action.ndim != 3 or prev_action.shape[:2] != x.shape[:2]:
+                raise ValueError(
+                    "prev_action must have shape (batch, seq, action_dim)"
+                )
+            if prev_action.shape[-1] != self.action_dim:
+                raise ValueError(
+                    f"prev_action must have action_dim={self.action_dim}; "
+                    f"got {prev_action.shape[-1]}"
+                )
             x = T.cat([x, prev_action], dim=-1)
 
         output, h = self._gru(x, h)
-        output = output.squeeze(1)  # (batch, out_dim) for single frame
         return TemporalEncoderOutput(features=output, hidden_state=h)
 
     def parameter_groups(self) -> dict[str, list[nn.Parameter]]:

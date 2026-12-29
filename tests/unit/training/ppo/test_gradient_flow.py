@@ -14,7 +14,7 @@ from rl_lib.networks.settings.cnn import CNNSettings
 from rl_lib.networks.settings.critic import VCriticSettings
 from rl_lib.networks.settings.encoder import EncoderConfig
 from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
-from rl_lib.networks.settings.temporal import TemporalSettings
+from rl_lib.networks.settings.temporal import TemporalConv1dSettings
 from rl_lib.policy.masks import episode_mask
 from rl_lib.training.ppo.config.learning_rates import PPOLearningRateSettings
 from rl_lib.training.ppo.config.loss import PPOLossConfig
@@ -44,9 +44,11 @@ def _make_trainer(learning_rate: float = 1e-4) -> tuple[PPOTrainer, ActorCritic]
                 conv_layers=[ConvLayerSettings(out_channels=4, kernel_size=3)],
                 adaptive_pool_size=2,
                 hidden_layers=[LinearLayerSettings(out_dim=8)],
-                out_dim=8,
+                output_settings=LinearLayerSettings(out_dim=8),
             ),
-            temporal=TemporalSettings(out_dim=8),
+            temporal=TemporalConv1dSettings(
+                conv_layers=[ConvLayerSettings(out_channels=8, kernel_size=3)]
+            ),
             stack_size=2,
         ),
     )

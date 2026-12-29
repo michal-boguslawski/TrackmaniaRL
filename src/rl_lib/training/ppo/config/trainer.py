@@ -76,7 +76,7 @@ class PPOTrainerSettings(StrictModel):
         stability: Numerical guards for losses and diagnostics.
         optimizer: Optimizer and parameter-group settings.
         scheduler: Learning-rate scheduler variant and settings.
-        minibatch_indexing_mode: Whether minibatch indices are IID or sequential.
+        optimization: PPO minibatch construction and update settings.
     """
 
     loss: PPOLossConfig = Field(

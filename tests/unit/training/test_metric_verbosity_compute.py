@@ -97,7 +97,7 @@ def test_kl_stopping_checks_after_the_epoch_and_forwards_tensor_metrics() -> Non
         optimization_settings=PPOOptimizationSettings(
             minibatch_size=2,
             epochs=3,
-            minibatch_indexing_mode="sequential",
+            shuffle=False,
         ),
         training_step=1,
         train_step=train_step,

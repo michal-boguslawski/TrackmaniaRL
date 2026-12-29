@@ -8,7 +8,10 @@ import torch as T
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
 from rl_lib.training.ppo.config.optimization import PPOOptimizationSettings
 from rl_lib.training.ppo.config.trainer import KLControlSettings
-from rl_lib.training.ppo.minibatches import get_iid_minibatches
+from rl_lib.training.ppo.minibatches import (
+    get_iid_minibatches,
+    get_sequence_minibatches,
+)
 
 logger = getLogger(__name__)
 
@@ -28,17 +31,14 @@ def run_ppo_update_loop(
     """Run PPO epochs and check the KL stopping condition at epoch boundaries.
 
     Args:
-        batch: Rollout batch with temporal observation and done windows.
-        epochs: Number of passes over the rollout.
-        minibatch_size: Maximum transitions per minibatch.
-        stack_size: Temporal window size used by the agent.
-        cfg: Current trainer settings controlling minibatch mode and KL stops.
+        batch: Rollout batch with observation, transition, and episode-start
+            tensors.
+        stack_size: Temporal frame-stack size used by the feed-forward path.
+        optimization_settings: PPO epochs, minibatch mode, and batch sizes.
         training_step: Global environment step, used for warmup and logging.
         train_step: Callable performing one minibatch optimizer update.
-        current_update_step: Callable returning the trainer's current optimizer
-            update index for callback logging.
-        on_minibatch: Callback dispatcher receiving ``metrics`` and ``step``.
-        on_epoch: Callback dispatcher invoked after each complete epoch.
+        metrics_logger: Optional callback receiving minibatch and epoch events.
+        kl_control_settings: Optional settings for approximate-KL early stopping.
     """
     if optimization_settings.advantage_normalization_strategy == "global":
         batch["advantages"] = (
@@ -48,12 +48,20 @@ def run_ppo_update_loop(
         )
     for epoch in range(optimization_settings.epochs):
         epoch_kls: list[T.Tensor] = []
-        minibatches = get_iid_minibatches(
-            batch,
-            optimization_settings.minibatch_size,
-            stack_size,
-            shuffle=optimization_settings.minibatch_indexing_mode == "iid",
-        )
+        shuffle = optimization_settings.shuffle
+        if optimization_settings.minibatch_mode == "sequence":
+            minibatches = get_sequence_minibatches(
+                batch,
+                optimization_settings.minibatch_size,
+                shuffle=shuffle,
+            )
+        else:
+            minibatches = get_iid_minibatches(
+                batch,
+                optimization_settings.minibatch_size,
+                stack_size,
+                shuffle=shuffle,
+            )
         for minibatch in minibatches:
             try:
                 if optimization_settings.advantage_normalization_strategy == "batch":

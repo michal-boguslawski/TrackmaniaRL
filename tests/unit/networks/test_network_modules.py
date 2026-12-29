@@ -11,8 +11,11 @@ from rl_lib.networks.critic import VCritic
 from rl_lib.networks.settings.cnn import CNNSettings
 from rl_lib.networks.settings.critic import VCriticSettings
 from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
-from rl_lib.networks.settings.temporal import TemporalSettings
-from rl_lib.networks.temporal import TemporalCNN1D
+from rl_lib.networks.settings.temporal import (
+    TemporalConv1dSettings,
+    TemporalGRUSettings,
+)
+from rl_lib.networks.temporal import TemporalCNN1D, TemporalGRU
 from rl_lib.networks.utils import init_layer
 
 FEATURE_DIM = 8
@@ -24,7 +27,7 @@ def _cnn_settings() -> CNNSettings:
         conv_layers=[ConvLayerSettings(out_channels=4, kernel_size=3, stride=2)],
         adaptive_pool_size=2,
         hidden_layers=[LinearLayerSettings(out_dim=8)],
-        out_dim=FEATURE_DIM,
+        output_settings=LinearLayerSettings(out_dim=FEATURE_DIM),
     )
 
 
@@ -46,28 +49,92 @@ def test_cnn_is_differentiable_and_reports_configuration():
     assert cnn.config()["n_params"] == sum(p.numel() for p in cnn.parameters())
 
 
-def test_temporal_encoder_collapses_sequence_and_is_differentiable():
+def test_temporal_encoder_returns_every_step_and_is_differentiable():
     temporal = TemporalCNN1D(
-        STACK_SIZE,
         in_dim=FEATURE_DIM,
-        settings=TemporalSettings(out_dim=FEATURE_DIM),
+        settings=TemporalConv1dSettings(
+            conv_layers=[ConvLayerSettings(out_channels=FEATURE_DIM, kernel_size=3)]
+        ),
     )
     features = T.rand(4, STACK_SIZE, FEATURE_DIM, requires_grad=True)
     before = features.detach().clone()
 
     output = temporal(features)
-    output.sum().backward()
+    output.features.sum().backward()
 
-    assert output.shape == (4, FEATURE_DIM)
+    assert output.features.shape == (4, STACK_SIZE, FEATURE_DIM)
     T.testing.assert_close(features.detach(), before)
     assert features.grad is not None
-    assert temporal.config()["stack_size"] == STACK_SIZE
+    assert temporal.config()["in_dim"] == FEATURE_DIM
 
 
 def test_temporal_encoder_supports_a_single_frame():
-    temporal = TemporalCNN1D(1, FEATURE_DIM, TemporalSettings(out_dim=5))
+    temporal = TemporalCNN1D(
+        in_dim=FEATURE_DIM,
+        settings=TemporalConv1dSettings(
+            conv_layers=[ConvLayerSettings(out_channels=5, kernel_size=3)]
+        ),
+    )
 
-    assert temporal(T.rand(2, 1, FEATURE_DIM)).shape == (2, 5)
+    assert temporal(T.rand(2, 1, FEATURE_DIM)).features.shape == (2, 1, 5)
+
+
+def test_temporal_gru_unifies_single_step_and_sequence_outputs():
+    temporal = TemporalGRU(
+        action_dim=2,
+        in_dim=FEATURE_DIM,
+        settings=TemporalGRUSettings(out_dim=5, use_prev_action=True),
+    )
+    single_step_features = T.rand(3, 1, FEATURE_DIM)
+    single_step_actions = T.rand(3, 1, 2)
+    single_step_output = temporal(
+        single_step_features,
+        h=T.zeros(1, 3, 5),
+        prev_action=single_step_actions,
+    )
+    assert single_step_output.features.shape == (3, 1, 5)
+    assert single_step_output.hidden_state.shape == (1, 3, 5)
+
+    frame_features = T.rand(1, 4, FEATURE_DIM)
+    sequence_actions = T.rand(1, 4, 2)
+    initial_state = T.zeros(1, 1, 5)
+    sequence_output = temporal(
+        frame_features,
+        h=initial_state,
+        prev_action=sequence_actions,
+    )
+    assert sequence_output.features.shape == (1, 4, 5)
+
+    step_state = initial_state
+    step_outputs = []
+    for step in range(frame_features.shape[1]):
+        step_output = temporal(
+            frame_features[:, step : step + 1],
+            h=step_state,
+            prev_action=sequence_actions[:, step : step + 1],
+        )
+        step_outputs.append(step_output.features)
+        step_state = step_output.hidden_state
+
+    T.testing.assert_close(T.cat(step_outputs, dim=1), sequence_output.features)
+    T.testing.assert_close(step_state, sequence_output.hidden_state)
+
+
+def test_temporal_gru_rejects_non_sequence_inputs():
+    temporal = TemporalGRU(
+        action_dim=2,
+        in_dim=FEATURE_DIM,
+        settings=TemporalGRUSettings(out_dim=5, use_prev_action=True),
+    )
+
+    with pytest.raises(ValueError, match="GRU input must have shape"):
+        temporal(T.rand(3, FEATURE_DIM), h=T.zeros(1, 3, 5))
+    with pytest.raises(ValueError, match="prev_action must have shape"):
+        temporal(
+            T.rand(3, 1, FEATURE_DIM),
+            h=T.zeros(1, 3, 5),
+            prev_action=T.rand(3, 2),
+        )
 
 
 def test_value_critic_returns_one_scalar_per_sample():
@@ -95,7 +162,7 @@ def test_network_settings_reject_non_positive_dimensions(value):
     with pytest.raises(Exception):
         CNNSettings(out_dim=value)
     with pytest.raises(Exception):
-        TemporalSettings(out_dim=value)
+        TemporalGRUSettings(out_dim=value)
     with pytest.raises(Exception):
         VCriticSettings(hidden_layers=[LinearLayerSettings(out_dim=value)])
 
@@ -103,10 +170,10 @@ def test_network_settings_reject_non_positive_dimensions(value):
 def test_cnn_settings_default_to_the_configured_production_topology():
     settings = CNNSettings()
 
-    assert [layer.out_channels for layer in settings.conv_layers] == [32, 64, 128, 128]
-    assert settings.hidden_layers[0].out_dim == 256
-    assert settings.adaptive_pool_size == 3
-    assert settings.out_dim == 256
+    assert [layer.out_channels for layer in settings.conv_layers] == [32, 64, 64]
+    assert settings.hidden_layers == []
+    assert settings.adaptive_pool_size == 8
+    assert settings.output_settings.out_dim == 256
 
 
 def test_init_layer_zeroes_bias_and_initializes_orthogonal_weights():

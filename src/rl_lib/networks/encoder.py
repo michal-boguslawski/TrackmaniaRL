@@ -36,8 +36,13 @@ class Encoder(nn.Module):
             config (EncoderConfig): Image and temporal encoder settings.
             cnn_autocast_dtype (T.dtype | None): Optional dtype for CUDA
                 autocast around the CNN, with outputs cast back to float32.
+
+        Raises:
+            ValueError: If a GRU is configured with ``stack_size != 1``.
         """
         super().__init__()
+        if config.temporal.name == "gru" and config.stack_size != 1:
+            raise ValueError("GRU encoders require stack_size=1")
         self.cfg = config
         self.observation_dim = observation_dim
         self.cnn_autocast_dtype = cnn_autocast_dtype
@@ -93,15 +98,20 @@ class Encoder(nn.Module):
                 ``(num_layers, batch, out_dim)``, or ``None`` for the conv1d
                 encoder.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, 1, action_dim)`` when ``use_prev_action`` is enabled,
-                or ``None``.
+                ``(batch, seq, action_dim)`` when ``use_prev_action`` is
+                enabled, or ``None``.
 
         Returns:
-            TemporalEncoderOutput: Encoded features with shape
-                ``(batch, out_dim)`` and the updated recurrent hidden state
-                (or ``None`` for the conv1d encoder).
+            TemporalEncoderOutput: Per-step features with shape
+                ``(batch, seq, out_dim)`` and the updated recurrent hidden
+                state (or ``None`` for the conv1d encoder).
         """
-        return self.sequence_encoder(x=feats, mask=mask, h=h, prev_action=prev_action)
+        return self.sequence_encoder(
+            x=feats,
+            mask=mask,
+            h=h,
+            prev_action=prev_action,
+        )
 
     def forward(
         self,
@@ -109,7 +119,7 @@ class Encoder(nn.Module):
         mask: T.Tensor | None = None,
         h: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
-    ) -> TemporalEncoderOutput:  # (B,T,H,W,C) -> (B,D), the training entry point
+    ) -> TemporalEncoderOutput:
         """Extract CNN frame features and encode the temporal sequence.
 
         Args:
@@ -120,21 +130,24 @@ class Encoder(nn.Module):
             h (T.Tensor | None): Initial recurrent hidden state with shape
                 ``(num_layers, batch, out_dim)``, or ``None``.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, 1, action_dim)`` when ``use_prev_action`` is enabled,
-                or ``None``.
+                ``(batch, seq, action_dim)`` when ``use_prev_action`` is
+                enabled, or ``None``.
 
         Returns:
-            TemporalEncoderOutput: Encoded features with shape
-                ``(batch, out_dim)`` and the updated recurrent hidden state
-                (or ``None`` for the conv1d encoder).
+            TemporalEncoderOutput: Per-step features with shape
+                ``(batch, seq, out_dim)`` and the updated recurrent hidden
+                state (or ``None`` for the conv1d encoder).
         """
         B, T, H, W, C = frames.shape
         frames = frames.view(B * T, H, W, C)
         feats = self.frame_features(frames)  # (B*T,D)
         feats = feats.view(B, T, -1)  # (B,T,D)
         return self.aggregate(
-            feats=feats, mask=mask, h=h, prev_action=prev_action
-        )  # (B,D)
+            feats=feats,
+            mask=mask,
+            h=h,
+            prev_action=prev_action,
+        )
 
     @property
     def out_dim(self) -> int:

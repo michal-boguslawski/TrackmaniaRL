@@ -67,11 +67,15 @@ class PPOTrainer:
                 calculated and reported.
 
         Raises:
-            ValueError: If verbosity is not one of 0, 1, or 2.
+            ValueError: If verbosity is invalid or sequence minibatching is
+                requested for a non-GRU encoder.
         """
         self.cfg = config
         self.modules = modules
         self.stack_size = self.modules.encoder.stack_size
+        is_gru = modules.encoder.cfg.temporal.name == "gru"
+        if config.optimization.minibatch_mode == "sequence" and not is_gru:
+            raise ValueError("sequence minibatches require a GRU temporal encoder")
         self.rollout_config = config.rollout
         self.rollout_buffer = RolloutBuffer(self.rollout_config, self.stack_size)
         self._optimizer: Optimizer = build_optimizer(
@@ -115,7 +119,7 @@ class PPOTrainer:
             truncated_value = T.zeros_like(value)
             if "final_temporal" in t.extras:
                 truncated_value[t.truncated] = self.modules.critic(
-                    t.extras["final_temporal"][t.truncated]
+                    t.extras["final_temporal"]
                 )
         self.rollout_buffer.add(
             RolloutStep(
@@ -126,11 +130,9 @@ class PPOTrainer:
                 terminated=t.terminated,
                 truncated=t.truncated,
                 critic_value=value,
-                truncated_value=truncated_value
-                if truncated_value is not None
-                else T.zeros_like(value),
-                hidden_state=t.extras["hidden_state"],
-                prev_action=t.extras["prev_action"],
+                truncated_value=truncated_value,
+                hidden_state=t.extras.get("hidden_state"),
+                prev_action=t.extras.get("prev_action"),
             )
         )
 
@@ -199,37 +201,41 @@ class PPOTrainer:
         old_values: T.Tensor,
         returns: T.Tensor,
         advantages: T.Tensor,
-        dones: T.Tensor,
+        dones: T.Tensor | None = None,
         hidden_state: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
     ) -> dict[str, T.Tensor]:
         """Single minibatch gradient step.
 
         Args:
-            observation (T.Tensor): Flattened observations
-                ``(batch, seq, H, W, C)``.
-            action (T.Tensor): Actions taken ``(batch, action_dim)``.
+            observation (T.Tensor): Observation sequences
+                ``(batch, seq, H, W, C)``. Sampled minibatches use ``seq=1``;
+                sequence minibatches use ``batch=1`` for one environment.
+            action (T.Tensor): Actions taken ``(transitions, action_dim)``.
             old_log_probs (T.Tensor): Log-probs under old policy
-                ``(batch, action_dim)``.
+                ``(transitions, action_dim)``.
             old_values (T.Tensor): Value estimates under old policy
-                ``(batch,)``.
-            returns (T.Tensor): GAE returns ``(batch,)``.
-            advantages (T.Tensor): GAE advantages ``(batch,)``.
-            dones (T.Tensor): Episode-start flags ``(batch, seq)``.
-            hidden_state (T.Tensor | None): Recurrent hidden state from before
-                the replayed step, shape
-                ``(num_layers, batch, hidden_size)``, or ``None`` for conv1d.
+                ``(transitions,)``.
+            returns (T.Tensor): GAE returns ``(transitions,)``.
+            advantages (T.Tensor): GAE advantages ``(transitions,)``.
+            dones (T.Tensor | None): Episode-start flags ``(batch, seq)`` for
+                conv1d masking, or ``None`` for GRU minibatches.
+            hidden_state (T.Tensor | None): Recurrent hidden state before the
+                first input frame, shape
+                ``(num_layers, batch, hidden_size)``; the sequence minibatch
+                batch dimension is one. ``None`` for conv1d.
             prev_action (T.Tensor | None): Previous action with shape
-                ``(batch, 1, action_dim)``, or ``None``.
+                ``(batch, seq, action_dim)``, or ``None``.
 
         Returns:
             dict[str, T.Tensor]: Loss and metric scalars for logging.
         """
         action_dist, critic_values, action_mean = self.modules(
             observation,
-            episode_mask(dones),
+            episode_mask(dones) if dones is not None else None,
             hidden_state=hidden_state,
             prev_action=prev_action,
+            sequence_mode=self.cfg.optimization.minibatch_mode == "sequence",
         )
         log_probs = action_dist.log_prob(action)
 

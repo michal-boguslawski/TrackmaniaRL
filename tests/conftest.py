@@ -14,7 +14,7 @@ from rl_lib.networks.settings.cnn import CNNSettings
 from rl_lib.networks.settings.critic import VCriticSettings
 from rl_lib.networks.settings.encoder import EncoderConfig
 from rl_lib.networks.settings.layer import ConvLayerSettings, LinearLayerSettings
-from rl_lib.networks.settings.temporal import TemporalSettings
+from rl_lib.networks.settings.temporal import TemporalConv1dSettings
 from rl_lib.policy.history import History
 from rl_lib.policy.policy import Policy
 from rl_lib.training.ppo.modules import ActorCritic
@@ -36,9 +36,11 @@ def encoder_config() -> EncoderConfig:
             conv_layers=[ConvLayerSettings(out_channels=4, kernel_size=3, stride=2)],
             adaptive_pool_size=2,
             hidden_layers=[LinearLayerSettings(out_dim=8)],
-            out_dim=8,
+            output_settings=LinearLayerSettings(out_dim=8),
         ),
-        temporal=TemporalSettings(out_dim=8),
+        temporal=TemporalConv1dSettings(
+            conv_layers=[ConvLayerSettings(out_channels=8, kernel_size=3)]
+        ),
         stack_size=2,
     )
 
@@ -46,7 +48,7 @@ def encoder_config() -> EncoderConfig:
 @pytest.fixture
 def encoder(encoder_config: EncoderConfig) -> Encoder:
     """Build the shared image and temporal encoder used in tests."""
-    return Encoder(actiond_dim=3, observation_dim=1, config=encoder_config)
+    return Encoder(action_dim=3, observation_dim=1, config=encoder_config)
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@ class RolloutContext:
         hidden_state: Recurrent hidden states, shape
             ``(num_layers, batch, seq, hidden_size)``, or ``None``.
         prev_action: Previous actions, shape
-            ``(batch, seq, 1, action_dim)``, or ``None``.
+            ``(batch, seq, action_dim)``, or ``None``.
     """
 
     action: T.Tensor
