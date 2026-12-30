@@ -128,7 +128,7 @@ def _minibatch_objective(
             actions=action_mean,
             old_values=minibatch["old_values"],
             actor_loss_cfg=trainer.cfg.loss.actor_loss_cfg,
-            entropy_decay=trainer.losses.entropy_decay,
+            entropy_coef=trainer.losses.entropy_decay.coefficient,
         )
         return trainer.losses.calculate_losses(update_context).total
 
@@ -185,7 +185,7 @@ def _evaluate_policy_and_value_objectives(
             actions=action_mean,
             old_values=minibatch["old_values"],
             actor_loss_cfg=trainer.cfg.loss.actor_loss_cfg,
-            entropy_decay=trainer.losses.entropy_decay,
+            entropy_coef=trainer.losses.entropy_decay.coefficient,
         )
         losses = trainer.losses.calculate_losses(update_context)
         return (

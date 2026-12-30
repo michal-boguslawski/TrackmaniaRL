@@ -34,7 +34,7 @@ def test_approx_kl_skips_per_action_reductions_when_not_requested() -> None:
         actions=T.zeros((2, 3)),
         old_values=T.zeros(2),
         actor_loss_cfg=None,
-        entropy_decay=None,
+        entropy_coef=0.0,
     )
 
     metrics = calculate_approx_kl(context, include_per_action=False)

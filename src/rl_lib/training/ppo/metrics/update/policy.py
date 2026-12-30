@@ -62,6 +62,6 @@ def calculate_entropy_coef(
     assert isinstance(update_context, PPOUpdateContext)
     return {
         "entropy_coef": update_context.new_log_probs.new_tensor(
-            update_context.entropy_decay.coefficient
+            update_context.entropy_coef
         )
     }

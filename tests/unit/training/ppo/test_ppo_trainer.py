@@ -51,6 +51,7 @@ def _settings(
     minibatch_mode="sampled",
     shuffle=True,
     bootstrap_through_termination=False,
+    entropy=None,
 ):
     return PPOTrainerSettings(
         rollout={
@@ -73,6 +74,7 @@ def _settings(
                 "critic_lr": 1e-3,
             }
         },
+        loss={"entropy": entropy} if entropy is not None else {},
     )
 
 
@@ -491,6 +493,69 @@ def test_observe_and_maybe_update_run_one_configured_rollout(modules, policy):
     assert not trainer.rollout_buffer.is_full()
     assert any(event is CallbackEvent.TRAIN_START for event, _ in capture.events)
     assert any(event is CallbackEvent.TRAIN_END for event, _ in capture.events)
+
+
+def test_entropy_coefficient_decays_once_after_each_complete_update(modules, policy):
+    settings = _settings(
+        steps_per_env=2,
+        minibatch_size=1,
+        epochs=3,
+        entropy={
+            "coefficient": 0.8,
+            "decay": 0.5,
+            "min_coefficient": 0.01,
+        },
+    )
+    trainer = PPOTrainer(
+        modules=modules,
+        config=settings,
+        total_steps=100,
+        callbacks=CallbackList(),
+    )
+    policy.reset()
+
+    coefficients_used = []
+    train_step = trainer.train_step
+
+    def capture_coefficient(**minibatch):
+        coefficients_used.append(trainer.losses.entropy_decay.coefficient)
+        return train_step(**minibatch)
+
+    trainer.train_step = capture_coefficient
+
+    for rollout in range(2):
+        first_step = len(coefficients_used)
+        for index in range(2):
+            observation = T.randint(
+                0, 256, (1, *OBSERVATION_SHAPE), dtype=T.uint8
+            )
+            done = T.zeros(1, dtype=T.bool)
+            action, extras = policy.act(observation, done)
+            trainer.observe(
+                Transition(
+                    obs=observation,
+                    action=action,
+                    reward=T.ones(1),
+                    terminated=done,
+                    truncated=done,
+                    next_obs=observation,
+                    extras=extras,
+                    info={},
+                )
+            )
+            updated = trainer.maybe_update(rollout * 2 + index)
+
+        assert updated
+        expected_coef = 0.8 * (0.5**rollout)
+        used_this_update = coefficients_used[first_step:]
+        assert len(used_this_update) >= settings.optimization.epochs
+        assert used_this_update == pytest.approx(
+            [expected_coef] * len(used_this_update)
+        )
+        assert trainer.losses.entropy_decay.coefficient == pytest.approx(
+            expected_coef * 0.5
+        )
+
 
 
 def test_observe_stores_final_observation_value_for_terminated_step(modules):

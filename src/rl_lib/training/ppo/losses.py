@@ -68,7 +68,7 @@ class PPOLosses:
         total_loss = (
             actor_loss
             + self.cfg.critic_loss_cfg.critic_beta * critic_loss
-            - self.entropy_decay.coefficient * entropy_loss
+            - update_context.entropy_coef * entropy_loss
         )
         return PPOLossOutput(total_loss, actor_loss, critic_loss, entropy_loss)
 

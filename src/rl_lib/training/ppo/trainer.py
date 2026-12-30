@@ -45,7 +45,7 @@ class PPOTrainer:
         stack_size (int): Temporal observation-window length.
         rollout_config: Rollout length and GAE settings.
         rollout_buffer (RolloutBuffer): Circular storage for collected steps.
-        losses (PPOLosses): PPO loss calculator and entropy decay scheduler.
+        losses (PPOLosses): PPO loss calculator and entropy coefficient schedule.
         metrics_factory (MetricsFactory): Producers for training metrics.
     """
 
@@ -193,6 +193,7 @@ class PPOTrainer:
                 metrics_logger=self._callbacks,
                 kl_control_settings=self.cfg.kl,
             )
+            self.losses.entropy_decay.step()
 
             if self._callbacks:
                 self._callbacks.on_event(CallbackEvent.TRAIN_END, step=global_step)
@@ -260,7 +261,7 @@ class PPOTrainer:
             actions=action_mean,
             old_values=old_values,
             actor_loss_cfg=self.cfg.loss.actor_loss_cfg,
-            entropy_decay=self.losses.entropy_decay,
+            entropy_coef=self.losses.entropy_decay.coefficient,
         )
         loss = self.losses.calculate_losses(update_context)
         with T.no_grad():
@@ -286,7 +287,6 @@ class PPOTrainer:
             )
         clip_grad_norm_(self.modules.parameters(), 0.5)
         self._optimizer.step()
-        self.losses.entropy_decay.step()
 
         loss_metrics = (
             {f.name: getattr(loss, f.name).detach() for f in fields(loss)}
