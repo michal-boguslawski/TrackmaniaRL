@@ -147,8 +147,8 @@ def _make_steps(
             "terminated": terminated,
             "truncated": truncated,
         }
-        if "truncated_value" in step_fields:
-            step_values["truncated_value"] = T.rand(
+        if "final_value" in step_fields:
+            step_values["final_value"] = T.rand(
                 num_envs, generator=generator, device=device
             )
         steps.append(rollout_step_type(**step_values))

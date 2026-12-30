@@ -5,8 +5,8 @@ longer than the transition storage because the PPO update rebuilds a temporal
 window per transition; `get` therefore returns `size` observation columns
 against `size - 1` transitions.
 
-GAE keeps Gymnasium's distinction: a truncation bootstraps from the value of the
-final observation, a termination does not, and the recursion stops at either.
+GAE bootstraps through truncations from the final observation; termination
+bootstrapping is configurable, while recursion stops at either boundary.
 """
 
 import dataclasses
@@ -45,7 +45,7 @@ def step_factory():
         reward: float = 1.0,
         terminated: T.Tensor | None = None,
         truncated: T.Tensor | None = None,
-        truncated_value: T.Tensor | None = None,
+        final_value: T.Tensor | None = None,
         observation_value: int = 0,
         critic_value: float = 0.0,
     ) -> RolloutStep:
@@ -57,9 +57,9 @@ def step_factory():
             reward=T.full((NUM_ENVS,), reward),
             terminated=terminated if terminated is not None else T.zeros(NUM_ENVS, dtype=T.bool),
             truncated=truncated if truncated is not None else T.zeros(NUM_ENVS, dtype=T.bool),
-            truncated_value=(
-                truncated_value
-                if truncated_value is not None
+            final_value=(
+                final_value
+                if final_value is not None
                 else T.zeros(NUM_ENVS)
             ),
         )
@@ -143,7 +143,7 @@ def test_add_pads_the_window_buffers_with_the_first_step(buffer: RolloutBuffer, 
         T.testing.assert_close(terminated[:, index], first.terminated)
 
     # the non-windowed fields are stored exactly once per step
-    for key in ("action", "critic_value", "old_log_probs", "reward", "truncated_value"):
+    for key in ("action", "critic_value", "old_log_probs", "reward", "final_value"):
         assert buffer._ordered(key).shape[1] == 1
 
 
@@ -204,10 +204,10 @@ def test_reset_clears_every_field(buffer: RolloutBuffer, step_factory):
     assert buffer._buffer == {}
 
 
-def test_add_defaults_a_missing_truncated_value_to_zeros(buffer: RolloutBuffer, step_factory):
+def test_add_defaults_a_missing_final_value_to_zeros(buffer: RolloutBuffer, step_factory):
     buffer.add(step_factory(reward=2.0))
 
-    T.testing.assert_close(buffer._ordered("truncated_value")[:, 0], T.zeros(NUM_ENVS))
+    T.testing.assert_close(buffer._ordered("final_value")[:, 0], T.zeros(NUM_ENVS))
 
 
 def test_rollout_step_is_an_immutable_record(step_factory):
@@ -223,6 +223,7 @@ def test_config_reports_size_and_stack_size(buffer: RolloutBuffer):
         "stack_size": STACK_SIZE,
         "gamma": GAMMA,
         "gae_lambda": LAMBDA,
+        "bootstrap_through_termination": False,
     }
 
 
@@ -265,7 +266,7 @@ def test_get_returns_hidden_states_in_layer_env_time_order():
                 reward=T.zeros(2),
                 terminated=T.zeros(2, dtype=T.bool),
                 truncated=T.zeros(2, dtype=T.bool),
-                truncated_value=T.zeros(2),
+                final_value=T.zeros(2),
                 critic_value=T.zeros(2),
                 hidden_state=T.tensor([[[time], [time + 1]]], dtype=T.float32),
             )
@@ -364,7 +365,7 @@ def test_get_bootstraps_a_truncated_step_from_its_final_observation_value(buffer
                 reward=1.0,
                 critic_value=0.5,
                 truncated=truncated,
-                truncated_value=T.where(truncated, T.full((NUM_ENVS,), 7.0), T.zeros(NUM_ENVS)),
+                final_value=T.where(truncated, T.full((NUM_ENVS,), 7.0), T.zeros(NUM_ENVS)),
             )
         )
 
@@ -375,7 +376,7 @@ def test_get_bootstraps_a_truncated_step_from_its_final_observation_value(buffer
     assert batch["advantages"][0, 0] > batch["advantages"][0, SIZE - 2]
 
 
-def test_get_ignores_the_truncated_value_of_a_terminated_step(buffer: RolloutBuffer, step_factory):
+def test_get_ignores_the_final_value_of_a_terminated_step_by_default(buffer: RolloutBuffer, step_factory):
     for index in range(SIZE):
         terminated = T.tensor([index == 0, False])
         buffer.add(
@@ -385,13 +386,13 @@ def test_get_ignores_the_truncated_value_of_a_terminated_step(buffer: RolloutBuf
                 critic_value=0.5,
                 terminated=terminated,
                 truncated=T.tensor([index == 0, False]),
-                truncated_value=T.full((NUM_ENVS,), 100.0),
+                final_value=T.full((NUM_ENVS,), 100.0),
             )
         )
 
     batch = buffer.get(gamma=0.9, gae_lambda=0.5)
 
-    # termination removes the bootstrap entirely, the 100.0 must not show up
+    # Default termination semantics remove the bootstrap entirely.
     T.testing.assert_close(batch["advantages"][0, 0], T.tensor(1.0 - 0.5))
 
     # env 1 never ends an episode: the advantage keeps accumulating the constant
@@ -401,6 +402,35 @@ def test_get_ignores_the_truncated_value_of_a_terminated_step(buffer: RolloutBuf
     T.testing.assert_close(batch["advantages"][1, 0], T.tensor(expected))
 
 
+def test_get_bootstraps_terminated_steps_when_configured(step_factory):
+    buffer = RolloutBuffer(
+        RolloutSettings(
+            steps_per_env=SIZE,
+            gamma=GAMMA,
+            gae_lambda=LAMBDA,
+            bootstrap_through_termination=True,
+        ),
+        stack_size=STACK_SIZE,
+    )
+    for index in range(SIZE):
+        buffer.add(
+            step_factory(
+                index=index,
+                reward=1.0,
+                critic_value=30.0 if index == 1 else 0.5,
+                terminated=T.tensor([index == 0, False]),
+                final_value=T.tensor([7.0 if index == 0 else 0.0, 0.0]),
+            )
+        )
+
+    batch = buffer.get()
+
+    # The final-observation value is used, and recursion still stops at the
+    # termination boundary.
+    T.testing.assert_close(batch["advantages"][0, 0], T.tensor(1.0 + GAMMA * 7.0 - 0.5))
+    assert buffer.config()["bootstrap_through_termination"] is True
+
+
 def _gae_reference(
     reward: T.Tensor,
     critic_value: T.Tensor,
@@ -408,7 +438,8 @@ def _gae_reference(
     truncated: T.Tensor,
     gamma: float,
     gae_lambda: float,
-    truncated_value: T.Tensor | None = None,
+    final_value: T.Tensor | None = None,
+    bootstrap_through_termination: bool = False,
 ) -> tuple[T.Tensor, T.Tensor]:
     """Straightforward per-step reference implementation of the estimator."""
 
@@ -417,9 +448,18 @@ def _gae_reference(
     running = T.zeros(reward.shape[0])
     for step in reversed(range(length)):
         next_value = critic_value[:, step + 1]
-        if truncated_value is not None:
-            next_value = T.where(truncated[:, step], truncated_value[:, step], next_value)
-        bootstrap = T.logical_not(terminated[:, step]).to(reward.dtype)
+        if final_value is not None:
+            next_value = T.where(
+                truncated[:, step]
+                | (terminated[:, step] & bootstrap_through_termination),
+                final_value[:, step],
+                next_value,
+            )
+        bootstrap = (
+            T.ones_like(terminated[:, step])
+            if bootstrap_through_termination
+            else T.logical_not(terminated[:, step])
+        ).to(reward.dtype)
         delta = reward[:, step] + gamma * next_value * bootstrap - critic_value[:, step]
         keep = T.logical_not(T.logical_or(terminated[:, step], truncated[:, step])).to(reward.dtype)
         running = delta + gamma * gae_lambda * running * keep
@@ -439,13 +479,13 @@ def test_returns_and_advantages_match_the_reference_implementation(
     terminated[0, 2] = True
     truncated[1, 3] = True
     truncated[2, 0] = True
-    truncated_value = T.rand(3, length)
+    final_value = T.rand(3, length)
 
     returns, advantages = RolloutBuffer.compute_returns_and_advantages(
-        reward, critic_value, terminated, truncated, gamma, gae_lambda, truncated_value
+        reward, critic_value, terminated, truncated, gamma, gae_lambda, final_value
     )
     expected_returns, expected_advantages = _gae_reference(
-        reward, critic_value, terminated, truncated, gamma, gae_lambda, truncated_value
+        reward, critic_value, terminated, truncated, gamma, gae_lambda, final_value
     )
 
     T.testing.assert_close(advantages, expected_advantages)
@@ -497,7 +537,7 @@ def test_truncation_bootstraps_from_the_final_observation_value():
         truncated,
         gamma=0.9,
         gae_lambda=0.95,
-        truncated_value=final_observation_value,
+        final_value=final_observation_value,
     )
 
     expected_return = T.tensor([[1.0 + 0.9 * 3.0]])
@@ -505,7 +545,7 @@ def test_truncation_bootstraps_from_the_final_observation_value():
     T.testing.assert_close(advantages, expected_return - critic_value[:, :-1])
 
 
-def test_termination_wins_over_a_truncated_value():
+def test_termination_does_not_bootstrap_from_final_value_by_default():
     reward = T.tensor([[1.0, 2.0]])
     critic_value = T.tensor([[0.5, -0.5, 0.25]])
     terminated = T.tensor([[True, False]])
@@ -518,13 +558,13 @@ def test_termination_wins_over_a_truncated_value():
         truncated,
         gamma=GAMMA,
         gae_lambda=LAMBDA,
-        truncated_value=T.tensor([[100.0, 100.0]]),
+        final_value=T.tensor([[100.0, 100.0]]),
     )
 
     T.testing.assert_close(advantages, T.tensor([[0.5, 2.0 + 0.9 * 0.25 + 0.5]]))
 
 
-def test_truncation_without_a_value_falls_back_to_the_stored_critic():
+def test_truncation_without_a_final_value_falls_back_to_the_stored_critic():
     reward = T.tensor([[1.0]])
     critic_value = T.tensor([[0.5, 4.0]])
 
@@ -538,3 +578,79 @@ def test_truncation_without_a_value_falls_back_to_the_stored_critic():
     )
 
     T.testing.assert_close(advantages, T.tensor([[1.0 + 0.9 * 4.0 - 0.5]]))
+
+
+def test_termination_bootstraps_from_its_final_observation_when_configured():
+    reward = T.tensor([[1.0]])
+    critic_value = T.tensor([[0.5, 30.0]])
+    terminated = T.tensor([[True]])
+    truncated = T.tensor([[False]])
+    final_observation_value = T.tensor([[3.0]])
+
+    returns, advantages = RolloutBuffer.compute_returns_and_advantages(
+        reward,
+        critic_value,
+        terminated,
+        truncated,
+        gamma=0.9,
+        gae_lambda=0.95,
+        final_value=final_observation_value,
+        bootstrap_through_termination=True,
+    )
+
+    expected_return = T.tensor([[1.0 + 0.9 * 3.0]])
+    T.testing.assert_close(returns, expected_return)
+    T.testing.assert_close(advantages, expected_return - critic_value[:, :-1])
+
+
+def test_termination_bootstrap_keeps_gae_recursion_stopped():
+    reward = T.tensor([[1.0, 2.0, 3.0]])
+    critic_value = T.tensor([[0.5, -0.5, 0.25, 2.0]])
+    terminated = T.tensor([[False, True, False]])
+    truncated = T.zeros(1, 3, dtype=T.bool)
+
+    final_value = T.tensor([[0.0, 4.0, 0.0]])
+    _, advantages = RolloutBuffer.compute_returns_and_advantages(
+        reward,
+        critic_value,
+        terminated,
+        truncated,
+        gamma=GAMMA,
+        gae_lambda=LAMBDA,
+        final_value=final_value,
+        bootstrap_through_termination=True,
+    )
+
+    # The terminated transition bootstraps from its final observation, but
+    # does not absorb the later transition's advantage.
+    td_error_at_termination = 2.0 + GAMMA * 4.0 - (-0.5)
+    T.testing.assert_close(
+        advantages,
+        T.tensor(
+            [
+                [
+                    0.05 + GAMMA * LAMBDA * td_error_at_termination,
+                    td_error_at_termination,
+                    4.55,
+                ]
+            ]
+        ),
+    )
+
+
+def test_termination_bootstrap_uses_final_value_when_both_flags_set():
+    reward = T.tensor([[1.0]])
+    critic_value = T.tensor([[0.5, 30.0]])
+
+    returns, _ = RolloutBuffer.compute_returns_and_advantages(
+        reward,
+        critic_value,
+        T.tensor([[True]]),
+        T.tensor([[True]]),
+        gamma=0.9,
+        gae_lambda=0.95,
+        final_value=T.tensor([[3.0]]),
+        bootstrap_through_termination=True,
+    )
+
+    T.testing.assert_close(returns, T.tensor([[1.0 + 0.9 * 3.0]]))

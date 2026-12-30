@@ -1,6 +1,7 @@
 """Tests for the current PPO trainer and actor-critic update path."""
 
 import numpy as np
+import pytest
 import torch as T
 
 from rl_lib.networks.actor import Actor
@@ -49,9 +50,15 @@ def _settings(
     epochs=1,
     minibatch_mode="sampled",
     shuffle=True,
+    bootstrap_through_termination=False,
 ):
     return PPOTrainerSettings(
-        rollout={"steps_per_env": steps_per_env, "gamma": 0.9, "gae_lambda": 0.8},
+        rollout={
+            "steps_per_env": steps_per_env,
+            "gamma": 0.9,
+            "gae_lambda": 0.8,
+            "bootstrap_through_termination": bootstrap_through_termination,
+        },
         optimization={
             "minibatch_size": minibatch_size,
             "epochs": epochs,
@@ -484,3 +491,61 @@ def test_observe_and_maybe_update_run_one_configured_rollout(modules, policy):
     assert not trainer.rollout_buffer.is_full()
     assert any(event is CallbackEvent.TRAIN_START for event, _ in capture.events)
     assert any(event is CallbackEvent.TRAIN_END for event, _ in capture.events)
+
+
+def test_observe_stores_final_observation_value_for_terminated_step(modules):
+    trainer = PPOTrainer(
+        modules=modules,
+        config=_settings(bootstrap_through_termination=True),
+        total_steps=100,
+        callbacks=CallbackList(),
+    )
+    final_temporal = T.full((1, 8), 2.0)
+    transition = Transition(
+        obs=T.zeros((1, *OBSERVATION_SHAPE), dtype=T.uint8),
+        action=T.zeros(1, ACTION_DIM),
+        reward=T.ones(1),
+        terminated=T.ones(1, dtype=T.bool),
+        truncated=T.zeros(1, dtype=T.bool),
+        next_obs=T.zeros((1, *OBSERVATION_SHAPE), dtype=T.uint8),
+        extras={
+            "temporal": T.zeros(1, 8),
+            "log_probs": T.zeros(1, ACTION_DIM),
+            "final_temporal": final_temporal,
+        },
+        info={},
+    )
+
+    trainer.observe(transition)
+
+    expected = modules.critic(final_temporal)
+    T.testing.assert_close(
+        trainer.rollout_buffer._ordered("final_value")[:, 0], expected
+    )
+
+
+def test_observe_requires_final_features_when_termination_bootstrap_is_enabled(
+    modules,
+):
+    trainer = PPOTrainer(
+        modules=modules,
+        config=_settings(bootstrap_through_termination=True),
+        total_steps=100,
+        callbacks=CallbackList(),
+    )
+    transition = Transition(
+        obs=T.zeros((1, *OBSERVATION_SHAPE), dtype=T.uint8),
+        action=T.zeros(1, ACTION_DIM),
+        reward=T.ones(1),
+        terminated=T.ones(1, dtype=T.bool),
+        truncated=T.zeros(1, dtype=T.bool),
+        next_obs=T.zeros((1, *OBSERVATION_SHAPE), dtype=T.uint8),
+        extras={
+            "temporal": T.zeros(1, 8),
+            "log_probs": T.zeros(1, ACTION_DIM),
+        },
+        info={},
+    )
+
+    with pytest.raises(RuntimeError, match="final-observation features"):
+        trainer.observe(transition)

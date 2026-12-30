@@ -15,8 +15,15 @@ class _VectorEnv:
     num_envs = NUM_ENVS
     device = T.device("cpu")
 
-    def __init__(self, *, truncate_at: int | None = None, provide_final_obs=True):
+    def __init__(
+        self,
+        *,
+        terminate_at: int | None = None,
+        truncate_at: int | None = None,
+        provide_final_obs=True,
+    ):
         self.step_count = 0
+        self.terminate_at = terminate_at
         self.truncate_at = truncate_at
         self.provide_final_obs = provide_final_obs
         self.closed = False
@@ -34,14 +41,18 @@ class _VectorEnv:
         terminated = T.zeros(NUM_ENVS, dtype=T.bool)
         truncated = T.zeros(NUM_ENVS, dtype=T.bool)
         info = {"step_index": self.step_count}
+        if self.terminate_at == self.step_count:
+            terminated[0] = True
         if self.truncate_at == self.step_count:
-            truncated[0] = True
-            if self.provide_final_obs:
-                final_obs = np.empty(NUM_ENVS, dtype=object)
-                final_obs[0] = np.full(OBSERVATION_SHAPE, 99, dtype=np.uint8)
-                final_obs[1] = None
-                info["final_obs"] = final_obs
-                info["_final_obs"] = np.asarray([True, False])
+            truncated[1] = True
+        episode_ends = terminated | truncated
+        if episode_ends.any() and self.provide_final_obs:
+            final_obs = np.empty(NUM_ENVS, dtype=object)
+            final_obs[:] = None
+            for index in episode_ends.nonzero(as_tuple=True)[0].tolist():
+                final_obs[index] = np.full(OBSERVATION_SHAPE, 99, dtype=np.uint8)
+            info["final_obs"] = final_obs
+            info["_final_obs"] = episode_ends.numpy()
         return obs, T.ones(NUM_ENVS), terminated, truncated, info
 
     def close(self):
@@ -73,7 +84,13 @@ class _EventRecorder(Callback):
         self.flushes += 1
 
 
-def _collector(policy, *, env=None, callbacks=None):
+def _collector(
+    policy,
+    *,
+    env=None,
+    callbacks=None,
+    bootstrap_through_termination=False,
+):
     environment = env or _VectorEnv()
     trainer = _Trainer()
     collector = RolloutCollector(
@@ -82,6 +99,7 @@ def _collector(policy, *, env=None, callbacks=None):
         trainer=trainer,
         callbacks=callbacks,
         seed=17,
+        bootstrap_through_termination=bootstrap_through_termination,
     )
     return collector, environment, trainer
 
@@ -124,7 +142,21 @@ def test_truncation_adds_final_temporal_features_for_bootstrap(policy):
     collector.run(training_steps=1)
 
     transition = trainer.transitions[0]
-    assert transition.truncated.tolist() == [True, False]
+    assert transition.truncated.tolist() == [False, True]
+    assert transition.extras["final_temporal"].shape == (1, 8)
+
+
+def test_termination_adds_final_temporal_features_for_bootstrap(policy):
+    collector, _, trainer = _collector(
+        policy,
+        env=_VectorEnv(terminate_at=1),
+        bootstrap_through_termination=True,
+    )
+
+    collector.run(training_steps=1)
+
+    transition = trainer.transitions[0]
+    assert transition.terminated.tolist() == [True, False]
     assert transition.extras["final_temporal"].shape == (1, 8)
 
 
@@ -135,3 +167,25 @@ def test_missing_final_observation_for_truncation_is_rejected(policy):
 
     with pytest.raises(RuntimeError, match="final observation"):
         collector.run(training_steps=1)
+
+
+def test_missing_final_observation_for_termination_is_rejected(policy):
+    collector, _, _ = _collector(
+        policy,
+        env=_VectorEnv(terminate_at=1, provide_final_obs=False),
+        bootstrap_through_termination=True,
+    )
+
+    with pytest.raises(RuntimeError, match="final observation"):
+        collector.run(training_steps=1)
+
+
+def test_unbootstrapped_termination_does_not_require_final_observation(policy):
+    collector, _, trainer = _collector(
+        policy, env=_VectorEnv(terminate_at=1, provide_final_obs=False)
+    )
+
+    collector.run(training_steps=1)
+
+    assert trainer.transitions[0].terminated.tolist() == [True, False]
+    assert "final_temporal" not in trainer.transitions[0].extras

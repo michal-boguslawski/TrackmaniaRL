@@ -11,7 +11,7 @@ class Transition:
     reward: T.Tensor
     terminated: T.Tensor
     truncated: T.Tensor
-    next_obs: T.Tensor  # final_obs for done envs, else next_state
+    next_obs: T.Tensor  # Returned successor, possibly autoreset on episode end.
     extras: dict[str, T.Tensor]  # PPO: log_prob, value
     info: dict
 

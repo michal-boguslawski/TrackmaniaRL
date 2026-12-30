@@ -12,6 +12,10 @@ from rl_lib.buffers.rollout_buffer import RolloutBuffer, RolloutStep
 from rl_lib.policy.masks import episode_mask
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
 from rl_lib.tracking.verbosity import Verbosity, as_verbosity
+from rl_lib.training.episode_bootstrap import (
+    episode_bootstrap_mask,
+    final_bootstrap_values,
+)
 from rl_lib.training.metrics.contexts import OptimizationContext, RolloutContext
 from rl_lib.training.metrics.factory import MetricsFactory
 from rl_lib.training.ppo.config.trainer import PPOTrainerSettings
@@ -112,15 +116,22 @@ class PPOTrainer:
         Args:
             t (Transition): Environment transition carrying policy extras
                 ``temporal``, ``log_probs``, ``hidden_state``, and
-                ``prev_action``, plus ``final_temporal`` when truncated.
+                ``prev_action``, plus ``final_temporal`` when a bootstrap value
+                is required.
         """
         with T.no_grad():
             value = self.modules.critic(t.extras["temporal"])
-            truncated_value = T.zeros_like(value)
-            if "final_temporal" in t.extras:
-                truncated_value[t.truncated] = self.modules.critic(
-                    t.extras["final_temporal"]
-                )
+            bootstrap_mask = episode_bootstrap_mask(
+                t.terminated,
+                t.truncated,
+                self.rollout_config.bootstrap_through_termination,
+            )
+            final_value = final_bootstrap_values(
+                t.extras.get("final_temporal"),
+                bootstrap_mask,
+                value,
+                self.modules.critic,
+            )
         self.rollout_buffer.add(
             RolloutStep(
                 observation=t.obs,
@@ -129,8 +140,8 @@ class PPOTrainer:
                 reward=t.reward,
                 terminated=t.terminated,
                 truncated=t.truncated,
+                final_value=final_value,
                 critic_value=value,
-                truncated_value=truncated_value,
                 hidden_state=t.extras.get("hidden_state"),
                 prev_action=t.extras.get("prev_action"),
             )

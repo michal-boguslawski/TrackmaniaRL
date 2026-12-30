@@ -5,7 +5,6 @@ the rollout buffer, and the PPO trainer. Manages callbacks for logging,
 video recording, and checkpointing at the rollout level.
 """
 
-import numpy as np
 import torch as T
 from gymnasium.vector import VectorEnv
 from tqdm import tqdm
@@ -13,6 +12,10 @@ from tqdm import tqdm
 from rl_lib.policy.policy import Policy
 from rl_lib.tracking.callbacks.base import Callback, CallbackEvent
 from rl_lib.training.base import Trainer
+from rl_lib.training.episode_bootstrap import (
+    episode_bootstrap_mask,
+    stack_final_observations,
+)
 from rl_lib.training.transitions import Transition
 
 
@@ -21,14 +24,16 @@ class RolloutCollector:
 
     Runs a loop of environment steps, storing transitions in the rollout buffer.
     When the buffer is full, calls the trainer to perform PPO epochs over the
-    collected data. Handles truncated episode bootstrap value computation
-    using Gymnasium's final_observation from vector env info dict.
+    collected data. Computes bootstrap features for episode-ending transitions
+    from Gymnasium's final observations in the vector environment info dict.
 
     Attributes:
         env (VectorEnv): Vectorized Gymnasium environment.
         policy (Policy): Policy used to select actions and encode successors.
         trainer (Trainer): Trainer owning the rollout buffer and update loop.
         seed (int | None): Environment seed.
+        bootstrap_through_termination (bool): Whether terminal transitions
+            require a final-observation bootstrap.
         _callbacks (Callback | None): Callbacks for rollout-level events.
     """
 
@@ -39,21 +44,25 @@ class RolloutCollector:
         trainer: Trainer,
         callbacks: Callback | None = None,
         seed: int | None = None,
-    ):
+        bootstrap_through_termination: bool = False,
+    ) -> None:
         """Initialize the rollout collector.
 
         Args:
             env (VectorEnv): Vectorized environment (must match trainer config).
             policy (Policy): Policy used for action selection and successor
-                encoding at truncation.
+                encoding at episode ends.
             trainer (Trainer): Trainer observing transitions and running updates.
             callbacks (Callback | None): Callbacks for rollout-level events.
             seed (int | None): Random seed for environment reset.
+            bootstrap_through_termination: Whether terminal transitions need
+                final-observation features for return bootstrapping.
         """
         self.env = env
         self.policy = policy
         self.trainer = trainer
         self.seed = seed
+        self.bootstrap_through_termination = bootstrap_through_termination
         self._callbacks = callbacks
 
     def _on_rollout_start(self, *args, **kwargs):
@@ -100,32 +109,21 @@ class RolloutCollector:
                 state, action, extras, next_state, reward, terminated, truncated, info
             )
 
-            if truncated.any():
-                final_observations = info.get("final_obs")
-                final_obs_mask = info.get("_final_obs")
-
-                if final_observations is None or final_obs_mask is None:
-                    raise RuntimeError(
-                        "Vector environment truncated an episode without providing its final observation"
-                    )
-
-                truncated_indices = truncated.nonzero(as_tuple=True)[0]
-
-                final_obs_mask = T.as_tensor(final_obs_mask, device=state.device)
-
-                if not T.all(final_obs_mask[truncated_indices]):
-                    raise RuntimeError(
-                        "Missing final observation for a truncated environment"
-                    )
-
-                final_t = T.as_tensor(
-                    np.stack(final_observations[truncated.cpu().numpy()]),
+            bootstrap_mask = episode_bootstrap_mask(
+                terminated,
+                truncated,
+                self.bootstrap_through_termination,
+            )
+            if bootstrap_mask.any():
+                final_t = stack_final_observations(
+                    info,
+                    bootstrap_mask,
                     device=state.device,
                 )
                 with T.no_grad():
                     extras["final_temporal"] = self.policy.encode_successor(
                         final_t,
-                        truncated,
+                        bootstrap_mask,
                     ).features[:, -1]
 
             self.trainer.observe(transition)

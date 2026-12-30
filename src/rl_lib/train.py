@@ -147,6 +147,9 @@ def run_training(
             trainer,
             callbacks=callbacks,
             seed=config.run.seed,
+            bootstrap_through_termination=(
+                config.algorithm.trainer.rollout.bootstrap_through_termination
+            ),
         )
         logger.info(
             "Starting training with device=%s config=%s",

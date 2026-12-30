@@ -93,6 +93,7 @@ algorithm:
       steps_per_env: 512
       gamma: 0.99
       gae_lambda: 0.97
+      bootstrap_through_termination: false
 
     optimization:
       minibatch_size: 256

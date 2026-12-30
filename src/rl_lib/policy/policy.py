@@ -89,32 +89,31 @@ class Policy:
     def encode_successor(
         self,
         final_obs: T.Tensor,
-        truncated: T.Tensor,
+        final_mask: T.Tensor,
     ) -> TemporalEncoderOutput:
-        """Encode truncated successor observations without advancing policy state.
+        """Encode final observations for ended episodes without advancing policy state.
 
         Args:
-            final_obs (T.Tensor): Raw successor observations for the truncated
-                environments with shape
-                ``(num_truncated, height, width, channel)``.
-            truncated (T.Tensor): Boolean vector selecting the environments
-                that truncated, with shape ``(num_envs,)``.
+            final_obs (T.Tensor): Raw final observations for ended environments
+                with shape ``(num_ended, height, width, channel)``.
+            final_mask (T.Tensor): Boolean vector selecting the ended environments,
+                with shape ``(num_envs,)``.
 
         Returns:
             TemporalEncoderOutput: Per-step successor features with shape
-                ``(num_truncated, seq, out_dim)`` and, for GRU encoders, the
+                ``(num_ended, seq, out_dim)`` and, for GRU encoders, the
                 hidden state corresponding to the selected environments.
         """
 
         features = self._encoder.frame_features(final_obs)
         if self._history is None:
             hidden_state = (
-                self._hidden_state[:, truncated]
+                self._hidden_state[:, final_mask]
                 if self._hidden_state is not None
                 else None
             )
             previous_action = (
-                self._prev_action[truncated]
+                self._prev_action[final_mask]
                 if self._prev_action is not None
                 else None
             )
@@ -131,7 +130,7 @@ class Policy:
         windowed_features, _ = self._history.peek()
 
         windowed_features = T.concat(
-            [windowed_features[truncated, 1:], features.unsqueeze(1)], dim=1
+            [windowed_features[final_mask, 1:], features.unsqueeze(1)], dim=1
         )
 
         return self._encoder.aggregate(windowed_features)

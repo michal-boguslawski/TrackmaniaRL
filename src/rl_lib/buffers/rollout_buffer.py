@@ -24,7 +24,8 @@ class RolloutStep:
         reward: Scalar reward, shape (num_envs,).
         terminated: Boolean, true if episode terminated at this step.
         truncated: Boolean, true if episode truncated (time limit) at this step.
-        truncated_value: Bootstrap value estimate V(s'), shape (num_envs,).
+        final_value: Bootstrap value estimate for an episode's final
+            observation, shape (num_envs,).
         critic_value: Value estimate V(s), shape (num_envs,), or ``None``.
         hidden_state: Recurrent hidden state before the step, shape
             ``(num_layers, num_envs, hidden_size)``, or ``None`` for conv1d.
@@ -38,7 +39,7 @@ class RolloutStep:
     reward: T.Tensor
     terminated: T.Tensor
     truncated: T.Tensor
-    truncated_value: T.Tensor
+    final_value: T.Tensor
     critic_value: T.Tensor | None = None
     hidden_state: T.Tensor | None = None
     prev_action: T.Tensor | None = None
@@ -49,8 +50,9 @@ class RolloutBuffer:
 
     Allocates field tensors on the first step and copies subsequent transitions
     into circular slots. When full, computes returns and advantages using GAE
-    with proper handling of termination vs truncation (bootstrap through
-    truncation, stop at either).
+    with configurable handling of termination vs truncation (bootstrap through
+    truncation by default, optionally bootstrap through termination, and stop
+    advantage recursion at either).
 
     The buffer stores done flags as produced by env.step() (marking the step
     that *ended* an episode), but get() returns dones shifted by one column
@@ -182,12 +184,16 @@ class RolloutBuffer:
         truncated: T.Tensor,
         gamma: float,
         gae_lambda: float,
-        truncated_value: T.Tensor | None = None,
+        final_value: T.Tensor | None = None,
+        *,
+        bootstrap_through_termination: bool = False,
     ) -> tuple[T.Tensor, T.Tensor]:
         """Compute GAE returns and advantages.
 
-        Bootstraps through truncation but stops
-        advantage recursion at either termination or truncation.
+        Bootstraps through truncation using its final-observation value. When
+        ``bootstrap_through_termination`` is enabled, terminated transitions
+        bootstrap from the final-observation value as well. Advantage recursion
+        stops at either kind of episode boundary in both modes.
 
         Args:
             reward: Tensor of shape (batch, length - 1).
@@ -196,19 +202,25 @@ class RolloutBuffer:
             truncated: Boolean tensor of shape (batch, length - 1).
             gamma: Discount factor.
             gae_lambda: GAE lambda parameter.
-            truncated_value: Bootstrap value estimate for truncation, shape
-                ``(batch, length - 1)``, or ``None`` to bootstrap from
+            final_value: Bootstrap value estimate for an episode's final
+                observation, shape ``(batch, length - 1)``, or ``None`` to use
                 ``critic_value[:, 1:]``.
+            bootstrap_through_termination: Whether terminated transitions
+                bootstrap from the final-observation value. When disabled,
+                termination does not bootstrap. Truncations use
+                ``final_value`` when supplied.
         Returns:
             Tuple of (returns, advantages), each shape (batch, length - 1).
         """
         dones = T.logical_or(terminated, truncated)
         next_value = critic_value[:, 1:]
-        if truncated_value is not None:
-            next_value = T.where(truncated, truncated_value, next_value)
+        if final_value is not None:
+            use_final_value = truncated | (terminated & bootstrap_through_termination)
+            next_value = T.where(use_final_value, final_value, next_value)
+        bootstrap = T.logical_not(terminated) | bootstrap_through_termination
         delta = (
             reward
-            + gamma * next_value * T.logical_not(terminated)
+            + gamma * next_value * bootstrap
             - critic_value[:, :-1]
         )
         decay = gamma * gae_lambda * T.logical_not(dones).to(dtype=reward.dtype)
@@ -271,7 +283,8 @@ class RolloutBuffer:
             buffer["truncated"][:, (self._stack_size - 1) : -1],
             gamma,
             gae_lambda,
-            buffer["truncated_value"][:, :-1],
+            buffer["final_value"][:, :-1],
+            bootstrap_through_termination=self.cfg.bootstrap_through_termination,
         )
         episode_ends = T.logical_or(buffer["terminated"], buffer["truncated"])
         # `dones` has to answer "is this frame the first of a new episode", the
@@ -332,11 +345,12 @@ class RolloutBuffer:
             f"is_full={self.is_full()})"
         )
 
-    def config(self) -> dict[str, int | float | str]:
+    def config(self) -> dict[str, int | float | str | bool]:
         """Hyperparameters, suitable for mlflow.log_params (with a prefix)."""
         return {
             "size": self.size,
             "stack_size": self._stack_size,
             "gamma": self.gamma,
             "gae_lambda": self.gae_lambda,
+            "bootstrap_through_termination": self.cfg.bootstrap_through_termination,
         }
