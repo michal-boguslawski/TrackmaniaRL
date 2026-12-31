@@ -72,8 +72,8 @@ algorithm:
         value_clip_epsilon: 0.2
 
       entropy:
-        coefficient: 0.01
-        decay: 0.99995
+        coefficient: 0.005
+        decay: 0.99
         min_coefficient: 1e-3
 
     optimizer:
@@ -97,7 +97,7 @@ algorithm:
 
     optimization:
       minibatch_size: 256
-      epochs: 3
+      epochs: 4
       shuffle: true
       minibatch_mode: sequence
       advantage_normalization_strategy: global

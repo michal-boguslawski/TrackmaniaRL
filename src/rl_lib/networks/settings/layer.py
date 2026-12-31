@@ -34,7 +34,7 @@ class ConvLayerSettings(StrictModel):
     groups: PositiveInt = 1
     bias: bool = True
     padding_mode: Literal["zeros", "reflect", "replicate", "circular"] = "zeros"
-    activation: Literal["relu", "gelu", "tanh", "elu", "identity"] = "relu"
+    activation: Literal["relu", "gelu", "tanh", "elu", "identity"] = "tanh"
     init_gain: PositiveFloat = 2**0.5
     init_bias: FiniteFloat = 0.0
 
