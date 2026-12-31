@@ -83,11 +83,12 @@ class Encoder(nn.Module):
         mask: T.Tensor | None = None,
         h: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
+        dones: T.Tensor | None = None,
     ) -> TemporalEncoderOutput:
         """Encode frame features with the configured temporal encoder.
 
-        For ``TemporalGRU``, callers must zero ``h`` (and ``prev_action`` when
-        enabled) at episode boundaries; ``mask`` is ignored on that path.
+        For ``TemporalGRU``, true values in ``dones`` mark episode-start frames
+        where the hidden state resets. ``mask`` is ignored on that path.
 
         Args:
             feats (T.Tensor): Frame features with shape
@@ -100,6 +101,8 @@ class Encoder(nn.Module):
             prev_action (T.Tensor | None): Previous action with shape
                 ``(batch, seq, action_dim)`` when ``use_prev_action`` is
                 enabled, or ``None``.
+            dones (T.Tensor | None): Boolean episode-start flags with shape
+                ``(batch, seq)``; true marks the first frame of a new episode.
 
         Returns:
             TemporalEncoderOutput: Per-step features with shape
@@ -111,6 +114,7 @@ class Encoder(nn.Module):
             mask=mask,
             h=h,
             prev_action=prev_action,
+            dones=dones,
         )
 
     def forward(
@@ -119,6 +123,7 @@ class Encoder(nn.Module):
         mask: T.Tensor | None = None,
         h: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
+        dones: T.Tensor | None = None,
     ) -> TemporalEncoderOutput:
         """Extract CNN frame features and encode the temporal sequence.
 
@@ -132,6 +137,8 @@ class Encoder(nn.Module):
             prev_action (T.Tensor | None): Previous action with shape
                 ``(batch, seq, action_dim)`` when ``use_prev_action`` is
                 enabled, or ``None``.
+            dones (T.Tensor | None): Boolean episode-start flags with shape
+                ``(batch, seq)``; true marks the first frame of a new episode.
 
         Returns:
             TemporalEncoderOutput: Per-step features with shape
@@ -147,6 +154,7 @@ class Encoder(nn.Module):
             mask=mask,
             h=h,
             prev_action=prev_action,
+            dones=dones,
         )
 
     @property

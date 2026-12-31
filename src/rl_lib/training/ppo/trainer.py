@@ -230,8 +230,8 @@ class PPOTrainer:
                 ``(transitions,)``.
             returns (T.Tensor): GAE returns ``(transitions,)``.
             advantages (T.Tensor): GAE advantages ``(transitions,)``.
-            dones (T.Tensor | None): Episode-start flags ``(batch, seq)`` for
-                conv1d masking, or ``None`` for GRU minibatches.
+            dones (T.Tensor | None): Episode-start flags ``(batch, seq)``.
+                Used for conv1d masking and to reset GRU state in sequence mode.
             hidden_state (T.Tensor | None): Recurrent hidden state before the
                 first input frame, shape
                 ``(num_layers, batch, hidden_size)``; the sequence minibatch
@@ -242,12 +242,16 @@ class PPOTrainer:
         Returns:
             dict[str, T.Tensor]: Loss and metric scalars for logging.
         """
+        sequence_mode = self.cfg.optimization.minibatch_mode == "sequence"
+        if sequence_mode and dones is None:
+            raise ValueError("sequence-mode GRU training requires dones")
         action_dist, critic_values, action_mean = self.modules(
             observation,
             episode_mask(dones) if dones is not None else None,
             hidden_state=hidden_state,
             prev_action=prev_action,
-            sequence_mode=self.cfg.optimization.minibatch_mode == "sequence",
+            sequence_mode=sequence_mode,
+            dones=dones,
         )
         log_probs = action_dist.log_prob(action)
 

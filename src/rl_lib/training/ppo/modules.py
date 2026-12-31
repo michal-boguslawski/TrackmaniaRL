@@ -35,6 +35,7 @@ class ActorCritic(nn.Module):
         hidden_state: T.Tensor | None = None,
         prev_action: T.Tensor | None = None,
         sequence_mode: bool = False,
+        dones: T.Tensor | None = None,
     ) -> tuple[Distribution, T.Tensor, T.Tensor]:
         """Encode observations and compute action distribution and value.
 
@@ -44,12 +45,15 @@ class ActorCritic(nn.Module):
             mask (T.Tensor | None): Optional boolean frame mask with shape
                 ``(batch, seq)``, applied by the conv1d encoder.
             hidden_state (T.Tensor | None): Recurrent hidden state with shape
-                ``(num_layers, batch, out_dim)`` for GRU encoders, zeroed by
-                the caller at episode starts.
+                ``(num_layers, batch, out_dim)`` for GRU encoders, representing
+                state immediately before the first input frame.
             prev_action (T.Tensor | None): Previous action with shape
                 ``(batch, seq, action_dim)`` when ``use_prev_action`` is enabled.
             sequence_mode (bool): Train a loss for every time step instead of
                 only each sequence's final output.
+            dones (T.Tensor | None): Boolean episode-start flags with shape
+                ``(batch, seq)``; true marks the first frame of a new episode
+                and resets GRU hidden state before consuming that frame.
 
         Returns:
             tuple[Distribution, T.Tensor, T.Tensor]: Action distribution,
@@ -61,6 +65,7 @@ class ActorCritic(nn.Module):
             mask,
             h=hidden_state,
             prev_action=prev_action,
+            dones=dones,
         )
         if sequence_mode:
             if temporal.hidden_state is None:

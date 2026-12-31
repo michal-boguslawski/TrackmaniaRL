@@ -120,6 +120,54 @@ def test_temporal_gru_unifies_single_step_and_sequence_outputs():
     T.testing.assert_close(step_state, sequence_output.hidden_state)
 
 
+def test_temporal_gru_resets_hidden_state_at_done_flags_with_packed_segments():
+    temporal = TemporalGRU(
+        action_dim=2,
+        in_dim=FEATURE_DIM,
+        settings=TemporalGRUSettings(
+            out_dim=5,
+            num_layers=2,
+            use_prev_action=True,
+        ),
+    )
+    features = T.rand(3, 6, FEATURE_DIM)
+    previous_actions = T.rand(3, 6, 2)
+    dones = T.tensor(
+        [
+            [False, False, True, False, False, False],
+            [True, False, False, True, False, False],
+            [False, False, False, False, False, False],
+        ]
+    )
+    initial_state = T.rand(2, 3, 5)
+
+    packed_output = temporal(
+        features,
+        h=initial_state,
+        prev_action=previous_actions,
+        dones=dones,
+    )
+
+    step_state = initial_state
+    step_outputs = []
+    for step in range(features.shape[1]):
+        step_state = step_state.masked_fill(
+            dones[:, step].view(1, -1, 1),
+            0.0,
+        )
+        step_output = temporal(
+            features[:, step : step + 1],
+            h=step_state,
+            prev_action=previous_actions[:, step : step + 1],
+        )
+        step_outputs.append(step_output.features)
+        step_state = step_output.hidden_state
+
+    assert packed_output.features.shape == (3, 6, 5)
+    T.testing.assert_close(packed_output.features, T.cat(step_outputs, dim=1))
+    T.testing.assert_close(packed_output.hidden_state, step_state)
+
+
 def test_temporal_gru_rejects_non_sequence_inputs():
     temporal = TemporalGRU(
         action_dim=2,

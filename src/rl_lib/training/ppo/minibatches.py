@@ -136,24 +136,26 @@ def get_sequence_minibatches(
     minibatch_size: int,
     shuffle: bool,
 ) -> Iterator[dict[str, T.Tensor | None]]:
-    """Yield unpadded GRU chunks, splitting at episode starts and size limits.
+    """Yield fixed-size GRU blocks that may span episode boundaries.
 
-    Every minibatch contains one contiguous chunk from one environment. Its
+    Every minibatch contains one contiguous block from one environment. Its
     length is at most ``minibatch_size``, so observation and transition tensors
     need no padding and each valid transition is included exactly once. Tensor
-    slices stay on the rollout device; done flags are copied to CPU only to
-    enumerate episode boundaries for chunk construction.
+    slices stay on the rollout device. Episode-start flags are returned with
+    each block so the GRU can reset its state inside the sequence.
 
     Args:
         batch: Rollout tensors with leading dimensions ``(num_envs, time)``.
             Recurrent hidden state has shape
             ``(num_layers, num_envs, time, hidden_size)``.
-        minibatch_size: Maximum chunk length and transition count per minibatch.
-        shuffle: Randomly permute chunks when true.
+        minibatch_size: Maximum block length and transition count per minibatch.
+        shuffle: Randomly permute blocks when true.
 
     Yields:
         Minibatch mappings with observations and previous actions shaped
-        ``(1, seq, ...)`` and transition fields shaped ``(seq, ...)``.
+        ``(1, seq, ...)``, dones shaped ``(1, seq)``, and transition fields
+        shaped ``(seq, ...)``. Dones are the shifted episode-start flags from
+        the rollout batch.
 
     Raises:
         ValueError: If the minibatch size is not positive or rollout observation
@@ -171,18 +173,10 @@ def get_sequence_minibatches(
         raise ValueError("rollout observation and done windows are too short")
 
     chunks: list[tuple[int, int, int]] = []
-    done_rows = dones[:, :transition_count].detach().cpu()
     for env_index in range(num_envs):
-        episode_starts = done_rows[env_index].nonzero().flatten().tolist()
-        # A reset at t=0 is already represented by this sequence's initial state.
-        starts = [0, *(index for index in episode_starts if index > 0)]
-        ends = [*starts[1:], transition_count]
-        for segment_start, segment_end in zip(starts, ends, strict=True):
-            chunk_start = segment_start
-            while chunk_start < segment_end:
-                chunk_end = min(chunk_start + minibatch_size, segment_end)
-                chunks.append((env_index, chunk_start, chunk_end))
-                chunk_start = chunk_end
+        for start in range(0, transition_count, minibatch_size):
+            end = min(start + minibatch_size, transition_count)
+            chunks.append((env_index, start, end))
 
     if shuffle:
         order = np.random.permutation(len(chunks)).tolist()
@@ -206,7 +200,7 @@ def get_sequence_minibatches(
             "old_values": batch["critic_value"][env_index, start:end],
             "returns": batch["returns"][env_index, start:end],
             "advantages": batch["advantages"][env_index, start:end],
-            "dones": None,
+            "dones": dones[env_index : env_index + 1, start:end],
             "hidden_state": initial_hidden_state,
             "prev_action": (
                 previous_actions[env_index : env_index + 1, start:end]

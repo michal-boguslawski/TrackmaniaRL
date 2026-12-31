@@ -224,11 +224,11 @@ def test_sampled_recurrent_minibatches_use_one_frame_and_collected_hidden_state(
     assert minibatch["dones"] is None
 
 
-def test_sequence_minibatches_split_at_episode_and_size_boundaries():
+def test_sequence_minibatches_use_fixed_blocks_and_return_done_flags():
     batch = {
         "observation": T.arange(10).reshape(2, 5, 1, 1, 1).to(T.uint8),
         "dones": T.tensor(
-            [[False, False, False, True, False], [False, False, False, False, False]]
+            [[False, False, True, False, False], [False, True, False, False, False]]
         ),
         "action": T.arange(10).reshape(2, 5, 1).float(),
         "old_log_probs": T.zeros(2, 5, ACTION_DIM),
@@ -265,16 +265,19 @@ def test_sequence_minibatches_split_at_episode_and_size_boundaries():
         minibatches[1]["hidden_state"],
         T.tensor([[[3.0]]]),
     )
+    T.testing.assert_close(
+        T.cat([minibatch["dones"].reshape(-1) for minibatch in minibatches]),
+        batch["dones"].reshape(-1),
+    )
     assert [minibatch["observation"].shape[:2] for minibatch in minibatches] == [
         (1, 3),
         (1, 2),
         (1, 3),
         (1, 2),
     ]
-    assert all(minibatch["dones"] is None for minibatch in minibatches)
 
 
-def test_sequence_chunks_are_limited_by_minibatch_size_and_episode_starts():
+def test_sequence_blocks_are_limited_by_minibatch_size_not_episode_starts():
     batch = _recurrent_batch()
     minibatches = list(
         get_sequence_minibatches(
@@ -284,21 +287,25 @@ def test_sequence_chunks_are_limited_by_minibatch_size_and_episode_starts():
         )
     )
 
-    assert [minibatch["action"].shape[0] for minibatch in minibatches] == [2, 1, 2]
+    assert [minibatch["action"].shape[0] for minibatch in minibatches] == [2, 2, 1]
     T.testing.assert_close(
         T.cat([minibatch["action"][:, 0] for minibatch in minibatches]),
         T.arange(5).float(),
     )
     assert [minibatch["observation"].shape[:2] for minibatch in minibatches] == [
         (1, 2),
-        (1, 1),
         (1, 2),
+        (1, 1),
     ]
     assert [minibatch["hidden_state"].item() for minibatch in minibatches] == [
         10.0,
         12.0,
-        13.0,
+        14.0,
     ]
+    T.testing.assert_close(
+        T.cat([minibatch["dones"].squeeze(0) for minibatch in minibatches]),
+        batch["dones"].squeeze(0),
+    )
 
 
 def test_sequence_minibatches_respect_transition_budget():
@@ -341,7 +348,7 @@ def test_sequence_minibatches_respect_transition_budget():
     assert [call["action"].shape[0] for call in calls] == [
         transition_count
     ] * num_envs
-    assert all(call["dones"] is None for call in calls)
+    assert all(call["dones"].shape == (1, transition_count) for call in calls)
     assert [call["observation"].shape[:2] for call in calls] == [
         (1, transition_count),
     ] * num_envs
@@ -407,6 +414,7 @@ def test_sequence_mode_train_step_uses_every_unpadded_recurrent_output():
         (1, 5, *OBSERVATION_SHAPE),
         dtype=T.uint8,
     )
+    dones = T.tensor([[False, False, True, False, False]])
     hidden_state = T.zeros(1, 1, 8)
     prev_action = T.zeros(1, 5, ACTION_DIM)
     distribution, values, _ = modules(
@@ -415,6 +423,7 @@ def test_sequence_mode_train_step_uses_every_unpadded_recurrent_output():
         hidden_state=hidden_state,
         prev_action=prev_action,
         sequence_mode=True,
+        dones=dones,
     )
     action = distribution.sample().detach()
     metrics = trainer.train_step(
@@ -424,13 +433,37 @@ def test_sequence_mode_train_step_uses_every_unpadded_recurrent_output():
         old_values=values.detach(),
         returns=T.randn(5),
         advantages=T.randn(5),
-        dones=None,
+        dones=dones,
         hidden_state=hidden_state,
         prev_action=prev_action,
     )
 
     assert {"total", "policy", "value", "entropy"} <= set(metrics)
     assert all(value.ndim == 0 and T.isfinite(value) for value in metrics.values())
+
+
+def test_sequence_mode_train_step_requires_done_flags():
+    trainer = PPOTrainer(
+        modules=_recurrent_modules(),
+        config=_settings(
+            steps_per_env=2,
+            minibatch_size=2,
+            minibatch_mode="sequence",
+        ),
+        total_steps=100,
+        callbacks=CallbackList(),
+    )
+
+    with pytest.raises(ValueError, match="requires dones"):
+        trainer.train_step(
+            observation=T.zeros(1, 2, *OBSERVATION_SHAPE, dtype=T.uint8),
+            action=T.zeros(2, ACTION_DIM),
+            old_log_probs=T.zeros(2, ACTION_DIM),
+            old_values=T.zeros(2),
+            returns=T.zeros(2),
+            advantages=T.zeros(2),
+            dones=None,
+        )
 
 
 def test_train_step_returns_finite_losses_and_updates_parameters(modules):
